@@ -71,16 +71,22 @@ struct SettingsTests {
 
         var settings = AppSettings()
         settings.hotkey = .fn
-        settings.language = "hi"
+        settings.languageMode = .hinglish
+        settings.vocabulary = [VocabularyEntry(term: "CoreLearnly", aliases: ["core learning"])]
+        settings.cleanup.enabled = true
         store.save(settings)
         #expect(store.load() == settings)
     }
 
     @Test func decodingFillsMissingAndInvalidFieldsWithDefaults() throws {
-        let json = Data(#"{"hotkey":"capsLock","language":"hi"}"#.utf8)
+        let json = Data(#"{"hotkey":"capsLock","languageMode":"hindi","cleanup":{"enabled":true}}"#.utf8)
         let settings = try JSONDecoder().decode(AppSettings.self, from: json)
         #expect(settings.hotkey == .rightOption)
-        #expect(settings.language == "hi")
+        #expect(settings.languageMode == .hindi)
+        #expect(settings.cleanup.enabled)
+        #expect(settings.cleanup.model == "qwen2.5:3b")
+        #expect(settings.vocabulary == AppSettings.defaultVocabulary)
+        #expect(!settings.hasCompletedOnboarding)
         #expect(settings.modelVariant == AppSettings.defaultModelVariant)
         #expect(settings.appendTrailingSpace)
     }

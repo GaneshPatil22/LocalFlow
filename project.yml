@@ -37,11 +37,14 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: LocalFlow
-        CFBundleShortVersionString: "0.1.0"
+        CFBundleShortVersionString: "1.0.0"
         CFBundleVersion: "1"
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.productivity
         NSMicrophoneUsageDescription: LocalFlow records your voice while you hold the dictation hotkey and transcribes it on-device.
+        # Plain-HTTP access to the local Ollama server only (127.0.0.1 / localhost).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
     entitlements:
       path: App/LocalFlow.entitlements
       properties:

@@ -14,6 +14,8 @@ public enum HotkeyAction: Equatable, Sendable {
     case startRecording
     case stopAndTranscribe
     case cancelRecording
+    /// Esc while transcribing: abandon the in-flight transcription, paste nothing.
+    case cancelProcessing
 }
 
 /// Pure hold-to-talk state machine. Time is injected so it is deterministic in tests.
@@ -51,6 +53,10 @@ public struct HotkeyStateMachine: Sendable {
             // The user is typing a chord with the trigger modifier, or explicitly cancelled.
             state = .idle
             return .cancelRecording
+
+        case (.busy, .escape):
+            state = .idle
+            return .cancelProcessing
 
         default:
             return .none
@@ -101,8 +107,9 @@ public struct HotkeyDecoder: Sendable {
         return down ? .triggerDown : .triggerUp
     }
 
+    /// Esc is always reported (it cancels an in-flight transcription); other keys only while the trigger is held.
     public mutating func keyDown(keyCode: Int64) -> HotkeyEvent? {
-        guard isHeld else { return nil }
-        return keyCode == Self.escapeKeyCode ? .escape : .otherKey
+        if keyCode == Self.escapeKeyCode { return .escape }
+        return isHeld ? .otherKey : nil
     }
 }

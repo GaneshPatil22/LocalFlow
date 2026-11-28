@@ -8,7 +8,7 @@ public enum DictationPhase: Equatable, Sendable {
     case failed(String)
 }
 
-/// Orchestrates hotkey → record → transcribe → post-process → insert.
+/// Orchestrates hotkey → record → transcribe → refine → insert.
 /// All collaborators are protocols so the whole flow is unit-testable with fakes.
 @MainActor
 @Observable
@@ -18,9 +18,12 @@ public final class DictationController {
     /// The in-flight transcription, exposed so tests (and the app) can await it.
     public private(set) var processingTask: Task<Void, Never>?
 
-    @ObservationIgnored public var postProcessor: TranscriptPostProcessor
-    /// Called on every phase change (drives the floating indicator).
+    /// Swappable at runtime when settings change (vocabulary, cleanup, language).
+    @ObservationIgnored public var refiner: TranscriptRefiner
+    /// Called on every phase change (drives the floating indicator and sound cues).
     @ObservationIgnored public var onPhaseChange: ((DictationPhase) -> Void)?
+    /// Called for every successful transcript, before insertion (so history survives paste failures).
+    @ObservationIgnored public var onTranscript: ((TranscriptRecord) -> Void)?
     /// Returns a user-facing reason why recording can't start right now (e.g. model still loading), or nil.
     @ObservationIgnored public var readinessCheck: (() -> String?)?
 
@@ -34,19 +37,21 @@ public final class DictationController {
     @ObservationIgnored private let transcriber: any Transcribing
     @ObservationIgnored private let inserter: any TextInserting
     @ObservationIgnored private let now: () -> TimeInterval
+    /// Incremented per transcription so a cancelled one can't touch state owned by a newer one.
+    @ObservationIgnored private var generation = 0
 
     public init(
         recorder: any AudioRecording,
         transcriber: any Transcribing,
         inserter: any TextInserting,
-        postProcessor: TranscriptPostProcessor = TranscriptPostProcessor(),
+        refiner: TranscriptRefiner = TranscriptRefiner(),
         minimumHold: TimeInterval = 0.25,
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.recorder = recorder
         self.transcriber = transcriber
         self.inserter = inserter
-        self.postProcessor = postProcessor
+        self.refiner = refiner
         self.machine = HotkeyStateMachine(minimumHold: minimumHold)
         self.now = now
     }
@@ -76,12 +81,20 @@ public final class DictationController {
 
         case .stopAndTranscribe:
             let samples = recorder.stop()
-            processingTask = Task { await self.process(samples) }
+            generation += 1
+            let current = generation
+            processingTask = Task { await self.process(samples, generation: current) }
+
+        case .cancelProcessing:
+            generation += 1
+            processingTask?.cancel()
+            setPhase(.idle)
         }
     }
 
-    private func process(_ samples: [Float]) async {
-        defer { machine.finishProcessing() }
+    private func process(_ samples: [Float], generation current: Int) async {
+        var isCurrent: Bool { current == generation && !Task.isCancelled }
+        defer { if current == generation { machine.finishProcessing() } }
 
         guard samples.count >= minimumSampleCount, AudioMath.rms(samples) >= minimumSpeechRMS else {
             setPhase(.idle)
@@ -91,15 +104,24 @@ public final class DictationController {
         setPhase(.transcribing)
         do {
             let raw = try await transcriber.transcribe(samples)
-            guard let text = postProcessor.process(raw) else {
-                setPhase(.idle)
+            guard isCurrent else { return }
+            guard let refined = await refiner.refine(raw) else {
+                if isCurrent { setPhase(.idle) }
                 return
             }
-            lastTranscript = text
-            try await inserter.insert(text)
+            guard isCurrent else { return }
+
+            lastTranscript = refined.text
+            onTranscript?(TranscriptRecord(
+                text: refined.text.trimmingCharacters(in: .whitespaces),
+                rawText: refined.raw.trimmingCharacters(in: .whitespacesAndNewlines),
+                cleanedByLLM: refined.cleanedByLLM,
+                durationSeconds: Double(samples.count) / 16_000
+            ))
+            try await inserter.insert(refined.text)
             setPhase(.idle)
         } catch {
-            setPhase(.failed(error.localizedDescription))
+            if isCurrent { setPhase(.failed(error.localizedDescription)) }
         }
     }
 

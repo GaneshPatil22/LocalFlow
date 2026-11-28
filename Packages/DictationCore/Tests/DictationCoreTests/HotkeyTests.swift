@@ -38,6 +38,15 @@ struct HotkeyStateMachineTests {
         #expect(machine.handle(.triggerDown, at: 4) == .startRecording)
     }
 
+    @Test func escapeWhileBusyCancelsProcessing() {
+        var machine = HotkeyStateMachine()
+        _ = machine.handle(.triggerDown, at: 0)
+        _ = machine.handle(.triggerUp, at: 1)
+        #expect(machine.handle(.escape, at: 1.5) == .cancelProcessing)
+        #expect(machine.state == .idle)
+        #expect(machine.handle(.escape, at: 2) == .none)
+    }
+
     @Test func repeatedDownWhileRecordingIsIgnored() {
         var machine = HotkeyStateMachine()
         _ = machine.handle(.triggerDown, at: 0)
@@ -99,6 +108,7 @@ struct HotkeyDecoderTests {
     @Test func keyDownWhileHeld() {
         var decoder = HotkeyDecoder(trigger: .rightOption)
         #expect(decoder.keyDown(keyCode: 14) == nil)
+        #expect(decoder.keyDown(keyCode: 53) == .escape) // Esc always reported (cancels transcription)
         _ = decoder.flagsChanged(keyCode: rightOption, flags: rightOptionDown)
         #expect(decoder.keyDown(keyCode: 14) == .otherKey)
         #expect(decoder.keyDown(keyCode: 53) == .escape)

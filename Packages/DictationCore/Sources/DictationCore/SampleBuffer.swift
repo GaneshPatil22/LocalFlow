@@ -41,3 +41,33 @@ public enum AudioMath {
         return vDSP.rootMeanSquare(samples)
     }
 }
+
+/// Smoothed input level for the on-screen meter. Written from the audio thread, read by the UI.
+public final class AudioLevelMeter: Sendable {
+    private let state = Mutex<Float>(0)
+
+    public init() {}
+
+    /// 0…1, perceptually scaled.
+    public var level: Float { state.withLock { $0 } }
+
+    public func update(rms: Float) {
+        let target = Self.normalizedLevel(rms: rms)
+        state.withLock { current in
+            // Fast attack, slower release, so the meter feels responsive but not jittery.
+            let factor: Float = target > current ? 0.6 : 0.15
+            current += (target - current) * factor
+        }
+    }
+
+    public func reset() {
+        state.withLock { $0 = 0 }
+    }
+
+    /// Maps RMS to 0…1 on a dB scale: -50 dBFS (silence) → 0, -10 dBFS (loud speech) → 1.
+    public static func normalizedLevel(rms: Float) -> Float {
+        guard rms > 0 else { return 0 }
+        let decibels = 20 * log10(rms)
+        return min(1, max(0, (decibels + 50) / 40))
+    }
+}

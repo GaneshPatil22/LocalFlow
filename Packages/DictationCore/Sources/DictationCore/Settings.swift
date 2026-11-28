@@ -15,31 +15,131 @@ public enum HotkeyTrigger: String, Codable, CaseIterable, Sendable, Identifiable
     }
 }
 
+/// What language the user speaks and how the output should be written.
+public enum LanguageMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case english
+    case hindi
+    /// Hindi/English mix, written in Latin script ("kal meeting hai na?").
+    case hinglish
+    case auto
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .english: "English"
+        case .hindi: "Hindi (देवनागरी)"
+        case .hinglish: "Hinglish (Roman script, experimental)"
+        case .auto: "Auto-detect"
+        }
+    }
+
+    /// Language code forced on the Whisper decoder; nil means detect.
+    public var whisperLanguage: String? {
+        switch self {
+        case .english: "en"
+        case .hindi, .hinglish: "hi"
+        case .auto: nil
+        }
+    }
+
+    /// Whisper writes Hindi in Devanagari; Hinglish mode transliterates to Latin script.
+    public var transliteratesToLatin: Bool { self == .hinglish }
+}
+
+public struct VocabularyEntry: Codable, Hashable, Sendable, Identifiable {
+    public var id: UUID
+    /// The exact spelling to output, e.g. "CoreLearnly".
+    public var term: String
+    /// Extra mis-hearings to map to `term`, e.g. "core learning". Spacing/casing variants are automatic.
+    public var aliases: [String]
+
+    public init(id: UUID = UUID(), term: String, aliases: [String] = []) {
+        self.id = id
+        self.term = term
+        self.aliases = aliases
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, term, aliases }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? container.decode(UUID.self, forKey: .id)) ?? UUID()
+        term = try container.decode(String.self, forKey: .term)
+        aliases = (try? container.decode([String].self, forKey: .aliases)) ?? []
+    }
+}
+
+public struct CleanupSettings: Codable, Equatable, Sendable {
+    public var enabled = false
+    public var model = "qwen2.5:3b"
+    public var endpoint = "http://127.0.0.1:11434"
+    /// Hard cap; after this the raw transcript is pasted instead.
+    public var timeoutSeconds: Double = 3
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey { case enabled, model, endpoint, timeoutSeconds }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = CleanupSettings()
+        enabled = c.value(.enabled, default: d.enabled)
+        model = c.value(.model, default: d.model)
+        endpoint = c.value(.endpoint, default: d.endpoint)
+        timeoutSeconds = c.value(.timeoutSeconds, default: d.timeoutSeconds)
+    }
+}
+
 public struct AppSettings: Codable, Equatable, Sendable {
     /// WhisperKit's recommended default for M-series Macs: whisper large-v3 turbo (v20240930), ~626 MB, multilingual.
     public static let defaultModelVariant = "openai_whisper-large-v3-v20240930_626MB"
 
+    public static let defaultVocabulary: [VocabularyEntry] = [
+        "SwiftUI", "UIKit", "Xcode", "CoreLearnly", "Swift Pune", "Kubernetes", "WhisperKit", "Ollama", "iOS", "macOS",
+    ].map { VocabularyEntry(term: $0) }
+
     public var hotkey: HotkeyTrigger = .rightOption
     public var modelVariant: String = AppSettings.defaultModelVariant
-    /// Whisper language code ("en", "hi"). Passed straight to the decoder.
-    public var language: String = "en"
+    public var languageMode: LanguageMode = .english
     /// Appends a space after each insertion so consecutive dictations don't run together.
-    public var appendTrailingSpace: Bool = true
+    public var appendTrailingSpace = true
+    public var soundEffects = true
+    /// Core Audio device UID; nil = system default input.
+    public var inputDeviceUID: String?
+    public var vocabulary: [VocabularyEntry] = AppSettings.defaultVocabulary
+    /// Feed vocabulary terms to Whisper as a prompt (in addition to deterministic replacement).
+    public var biasWhisperWithVocabulary = true
+    public var cleanup = CleanupSettings()
+    public var hasCompletedOnboarding = false
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case hotkey, modelVariant, language, appendTrailingSpace
+        case hotkey, modelVariant, languageMode, appendTrailingSpace, soundEffects, inputDeviceUID
+        case vocabulary, biasWhisperWithVocabulary, cleanup, hasCompletedOnboarding
     }
 
-    /// Tolerant decoding: missing or unknown values fall back to defaults instead of wiping all settings.
+    /// Tolerant decoding: missing or invalid values fall back to defaults instead of wiping all settings.
     public init(from decoder: any Decoder) throws {
-        let defaults = AppSettings()
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        hotkey = (try? container.decodeIfPresent(HotkeyTrigger.self, forKey: .hotkey)) ?? defaults.hotkey
-        modelVariant = (try? container.decodeIfPresent(String.self, forKey: .modelVariant)) ?? defaults.modelVariant
-        language = (try? container.decodeIfPresent(String.self, forKey: .language)) ?? defaults.language
-        appendTrailingSpace = (try? container.decodeIfPresent(Bool.self, forKey: .appendTrailingSpace)) ?? defaults.appendTrailingSpace
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = AppSettings()
+        hotkey = c.value(.hotkey, default: d.hotkey)
+        modelVariant = c.value(.modelVariant, default: d.modelVariant)
+        languageMode = c.value(.languageMode, default: d.languageMode)
+        appendTrailingSpace = c.value(.appendTrailingSpace, default: d.appendTrailingSpace)
+        soundEffects = c.value(.soundEffects, default: d.soundEffects)
+        inputDeviceUID = try? c.decodeIfPresent(String.self, forKey: .inputDeviceUID)
+        vocabulary = c.value(.vocabulary, default: d.vocabulary)
+        biasWhisperWithVocabulary = c.value(.biasWhisperWithVocabulary, default: d.biasWhisperWithVocabulary)
+        cleanup = c.value(.cleanup, default: d.cleanup)
+        hasCompletedOnboarding = c.value(.hasCompletedOnboarding, default: d.hasCompletedOnboarding)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func value<T: Decodable>(_ key: Key, default defaultValue: T) -> T {
+        ((try? decodeIfPresent(T.self, forKey: key)) ?? nil) ?? defaultValue
     }
 }
 

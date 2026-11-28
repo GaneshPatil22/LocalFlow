@@ -1,67 +1,240 @@
 import AppKit
 import DictationCore
 import Observation
+import SwiftUI
 
-/// Composition root: owns the system services and wires them into `DictationController`.
+/// Composition root: owns the system services, applies settings, and wires everything into `DictationController`.
 @MainActor
 @Observable
 final class AppModel {
+    enum OllamaStatus: Equatable {
+        case unknown
+        case checking
+        case connected(models: [String])
+        case unavailable(String)
+    }
+
     private(set) var settings: AppSettings
+    private(set) var history: TranscriptHistory
     private(set) var isHotkeyActive = false
+    private(set) var ollamaStatus: OllamaStatus = .unknown
+    private(set) var launchAtLoginError: String?
+    /// Bumped to make views re-read system state that isn't observable (login item status).
+    private(set) var systemStateRevision = 0
 
     let permissions = PermissionsMonitor()
     let modelManager: ModelManager
     let dictation: DictationController
 
     @ObservationIgnored private let store = SettingsStore()
+    @ObservationIgnored private let historyStore = HistoryStore(
+        fileURL: URL.applicationSupportDirectory.appending(path: "LocalFlow/history.json")
+    )
     @ObservationIgnored private let transcriber = WhisperKitTranscriber()
+    @ObservationIgnored private let recorder = AudioRecorder()
+    @ObservationIgnored private let inserter = ClipboardInserter(pasteboard: SystemPasteboard(), sendPaste: KeyboardPaster.sendCommandV)
     @ObservationIgnored private let hotkeyMonitor: HotkeyMonitor
-    @ObservationIgnored private let indicator = RecordingIndicatorController()
+    @ObservationIgnored private let indicator: RecordingIndicatorController
+    @ObservationIgnored private let windows = WindowManager()
 
     init() {
         let settings = store.load()
         self.settings = settings
+        history = historyStore.load()
         hotkeyMonitor = HotkeyMonitor(trigger: settings.hotkey)
+        indicator = RecordingIndicatorController(levelMeter: recorder.levelMeter)
         modelManager = ModelManager(transcriber: transcriber)
-        dictation = DictationController(
-            recorder: AudioRecorder(),
-            transcriber: transcriber,
-            inserter: ClipboardInserter(pasteboard: SystemPasteboard(), sendPaste: KeyboardPaster.sendCommandV),
-            postProcessor: TranscriptPostProcessor(appendTrailingSpace: settings.appendTrailingSpace)
-        )
+        dictation = DictationController(recorder: recorder, transcriber: transcriber, inserter: inserter)
     }
 
+    // MARK: - Lifecycle
+
     func start() {
-        dictation.onPhaseChange = { [indicator] phase in indicator.update(phase) }
+        dictation.onPhaseChange = { [weak self] phase in self?.phaseChanged(phase) }
+        dictation.onTranscript = { [weak self] record in self?.record(record) }
         dictation.readinessCheck = { [modelManager] in
             modelManager.state == .ready ? nil : "Whisper model isn't ready yet (\(modelManager.state.shortDescription))."
         }
         hotkeyMonitor.onEvent = { [dictation] event in dictation.handle(event) }
 
-        permissions.requestMissingOnFirstLaunch()
         permissions.startPolling { [weak self] in self?.startHotkeyIfPossible() }
         startHotkeyIfPossible()
+        apply(previous: nil)
 
+        if !settings.hasCompletedOnboarding || !permissions.microphone || !permissions.accessibility {
+            showOnboarding()
+        }
+        // Developer convenience: `open LocalFlow.app --args --show-settings`.
+        if CommandLine.arguments.contains("--show-settings") { showSettings() }
+    }
+
+    // MARK: - Settings
+
+    func update(_ change: (inout AppSettings) -> Void) {
+        let previous = settings
+        change(&settings)
+        guard settings != previous else { return }
+        store.save(settings)
+        apply(previous: previous)
+    }
+
+    /// Two-way binding into a settings field, for SwiftUI controls.
+    func binding<Value>(_ keyPath: WritableKeyPath<AppSettings, Value>) -> Binding<Value> {
+        Binding(
+            get: { self.settings[keyPath: keyPath] },
+            set: { newValue in self.update { $0[keyPath: keyPath] = newValue } }
+        )
+    }
+
+    private func apply(previous: AppSettings?) {
+        hotkeyMonitor.trigger = settings.hotkey
+        recorder.preferredDeviceUID = settings.inputDeviceUID
+        dictation.refiner = makeRefiner()
+
+        let vocabulary = CustomVocabulary(entries: settings.vocabulary)
+        let prompt = settings.biasWhisperWithVocabulary ? vocabulary.whisperPrompt() : nil
+        let languageMode = settings.languageMode
+        let variant = settings.modelVariant
+        let modelChanged = previous?.modelVariant != variant
         Task {
-            await transcriber.setLanguage(settings.language)
-            await modelManager.load(variant: settings.modelVariant)
+            await transcriber.configure(languageMode: languageMode, prompt: prompt)
+            if modelChanged { await modelManager.load(variant: variant) }
+        }
+
+        if settings.cleanup.enabled, previous?.cleanup != settings.cleanup {
+            Task { await refreshOllamaStatus(warmUp: true) }
         }
     }
 
-    func setHotkey(_ trigger: HotkeyTrigger) {
-        settings.hotkey = trigger
-        store.save(settings)
-        hotkeyMonitor.trigger = trigger
+    private func makeRefiner() -> TranscriptRefiner {
+        let cleanup = settings.cleanup
+        return TranscriptRefiner(
+            options: RefinementOptions(
+                appendTrailingSpace: settings.appendTrailingSpace,
+                vocabulary: CustomVocabulary(entries: settings.vocabulary),
+                transliterateToLatin: settings.languageMode.transliteratesToLatin,
+                cleanupEnabled: cleanup.enabled
+            ),
+            cleaner: cleanup.enabled ? try? OllamaCleaner(settings: cleanup) : nil
+        )
     }
+
+    // MARK: - Model
 
     func retryModelLoad() {
         Task { await modelManager.load(variant: settings.modelVariant) }
     }
 
-    func copyLastTranscript() {
-        guard let text = dictation.lastTranscript else { return }
+    // MARK: - Ollama
+
+    func refreshOllamaStatus(warmUp: Bool = false) async {
+        ollamaStatus = .checking
+        do {
+            let cleaner = try OllamaCleaner(settings: settings.cleanup)
+            let models = try await cleaner.installedModels()
+            ollamaStatus = .connected(models: models)
+            if warmUp, models.contains(settings.cleanup.model) {
+                await cleaner.warmUp()
+            }
+        } catch {
+            ollamaStatus = .unavailable(
+                "Ollama isn't reachable at \(settings.cleanup.endpoint). Start it with `ollama serve` or open the Ollama app."
+            )
+        }
+    }
+
+    /// Runs the full refinement pipeline on sample text, for the Settings "try it" box.
+    func previewRefinement(of text: String, useCleanup: Bool) async -> (text: String, note: String) {
+        var refiner = makeRefiner()
+        refiner.options.cleanupEnabled = useCleanup
+        refiner.options.appendTrailingSpace = false
+        if useCleanup, refiner.cleaner == nil { refiner.cleaner = try? OllamaCleaner(settings: settings.cleanup) }
+
+        let start = ContinuousClock.now
+        guard let refined = await refiner.refine(text) else { return ("", "Nothing to insert (empty or filtered).") }
+        let elapsed = ContinuousClock.now - start
+        let millis = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+        let note: String
+        if let failure = refined.cleanupFailure {
+            note = "Cleanup skipped: \(failure)"
+        } else if refined.cleanedByLLM {
+            note = "Cleaned by \(settings.cleanup.model) in \(millis) ms"
+        } else {
+            note = "Vocabulary only (\(millis) ms)"
+        }
+        return (refined.text, note)
+    }
+
+    // MARK: - History
+
+    private func record(_ record: TranscriptRecord) {
+        history.add(record)
+        try? historyStore.save(history)
+    }
+
+    func copy(_ record: TranscriptRecord) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text.trimmingCharacters(in: .whitespaces), forType: .string)
+        NSPasteboard.general.setString(record.text, forType: .string)
+    }
+
+    /// Pastes a past transcript into the frontmost app (used from the menu, which doesn't steal focus).
+    func pasteAgain(_ record: TranscriptRecord) {
+        let text = record.text + (settings.appendTrailingSpace ? " " : "")
+        Task {
+            try? await Task.sleep(for: .milliseconds(150)) // let the menu close first
+            do {
+                try await inserter.insert(text)
+            } catch {
+                indicator.update(.failed(error.localizedDescription))
+            }
+        }
+    }
+
+    func deleteHistoryRecord(_ record: TranscriptRecord) {
+        history.remove(id: record.id)
+        try? historyStore.save(history)
+    }
+
+    func clearHistory() {
+        history.clear()
+        try? historyStore.save(history)
+    }
+
+    // MARK: - Launch at login
+
+    var launchAtLogin: Bool {
+        _ = systemStateRevision
+        return LaunchAtLogin.isEnabled
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            try LaunchAtLogin.setEnabled(enabled)
+            launchAtLoginError = LaunchAtLogin.needsApproval
+                ? "Approve LocalFlow in System Settings › General › Login Items."
+                : nil
+        } catch {
+            launchAtLoginError = "Couldn't change the login item: \(error.localizedDescription)"
+        }
+        systemStateRevision += 1
+    }
+
+    // MARK: - Permissions & hotkey
+
+    func requestPermission(_ kind: PermissionKind) {
+        if kind == .inputMonitoring {
+            // Attempting the tap is what makes macOS list the app under Input Monitoring.
+            startHotkeyIfPossible()
+        }
+        permissions.request(kind)
+    }
+
+    /// Always attempt the tap, even before Input Monitoring is granted: the attempt itself registers
+    /// LocalFlow in System Settings › Privacy & Security › Input Monitoring. It succeeds once granted
+    /// (or once Accessibility is granted, which also allows a listen-only tap).
+    private func startHotkeyIfPossible() {
+        guard !isHotkeyActive else { return }
+        isHotkeyActive = hotkeyMonitor.start()
     }
 
     func relaunch() {
@@ -72,23 +245,39 @@ final class AppModel {
         }
     }
 
-    func requestPermission(_ kind: PermissionKind) {
-        if kind == .inputMonitoring {
-            // Attempting the tap is what makes macOS list the app under Input Monitoring.
-            startHotkeyIfPossible()
-        }
-        permissions.request(kind)
-    }
-
     func revealAppInFinder() {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
 
-    /// Always attempt the tap, even before Input Monitoring is granted: the attempt itself registers
-    /// LocalFlow in System Settings › Privacy & Security › Input Monitoring. It succeeds once granted.
-    private func startHotkeyIfPossible() {
-        guard !isHotkeyActive else { return }
-        isHotkeyActive = hotkeyMonitor.start()
+    // MARK: - Windows
+
+    func showSettings() {
+        windows.show(id: "settings", title: "LocalFlow Settings", size: CGSize(width: 680, height: 560)) {
+            SettingsView(model: self)
+        }
+    }
+
+    func showOnboarding() {
+        windows.show(id: "onboarding", title: "Set Up LocalFlow", size: CGSize(width: 640, height: 720)) {
+            OnboardingView(model: self)
+        }
+    }
+
+    func completeOnboarding() {
+        update { $0.hasCompletedOnboarding = true }
+        windows.close(id: "onboarding")
+    }
+
+    // MARK: - Feedback
+
+    private func phaseChanged(_ phase: DictationPhase) {
+        indicator.update(phase)
+        guard settings.soundEffects else { return }
+        switch phase {
+        case .recording: SoundEffects.play(.start)
+        case .transcribing: SoundEffects.play(.stop)
+        default: break
+        }
     }
 
     // MARK: - Presentation
@@ -109,8 +298,8 @@ final class AppModel {
 
     var statusLine: String {
         switch dictation.phase {
-        case .recording: return "Listening…"
-        case .transcribing: return "Transcribing…"
+        case .recording: return "Listening… (release to insert, Esc to cancel)"
+        case .transcribing: return "Transcribing… (Esc to cancel)"
         case .failed, .idle: break
         }
         // A working tap is the ground truth: with Accessibility granted, macOS allows a listen-only
@@ -124,5 +313,25 @@ final class AppModel {
         case .ready: return "Ready. Hold \(settings.hotkey.displayName) to dictate"
         default: return "Model: \(modelManager.state.shortDescription)"
         }
+    }
+}
+
+enum SoundEffects {
+    enum Cue {
+        case start, stop
+
+        var soundName: NSSound.Name {
+            switch self {
+            case .start: "Tink"
+            case .stop: "Pop"
+            }
+        }
+    }
+
+    @MainActor
+    static func play(_ cue: Cue) {
+        guard let sound = NSSound(named: cue.soundName)?.copy() as? NSSound else { return }
+        sound.volume = 0.35
+        sound.play()
     }
 }

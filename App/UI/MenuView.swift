@@ -11,20 +11,13 @@ struct MenuView: View {
         if case let .failed(message) = model.dictation.phase {
             Text("Last error: \(message)")
         }
+        if model.settings.cleanup.enabled, case .unavailable = model.ollamaStatus {
+            Text("Cleanup: Ollama not reachable, so raw transcripts are used")
+        }
 
-        let missing = model.missingPermissions
-        if !missing.isEmpty {
+        if !model.missingPermissions.isEmpty {
             Divider()
-            Section("Permissions needed") {
-                ForEach(missing) { kind in
-                    Button("Grant \(kind.title) (to \(kind.purpose))…") {
-                        model.requestPermission(kind)
-                    }
-                }
-                Button("Show LocalFlow.app in Finder (drag into the list if it's missing)") {
-                    model.revealAppInFinder()
-                }
-            }
+            Button("Finish Setup (permissions missing)…") { model.showOnboarding() }
         }
         if !model.isHotkeyActive && (model.permissions.inputMonitoring || model.permissions.accessibility) {
             Button("Relaunch LocalFlow") { model.relaunch() }
@@ -32,17 +25,23 @@ struct MenuView: View {
 
         Divider()
 
-        Picker("Hotkey", selection: Binding(get: { model.settings.hotkey }, set: { model.setHotkey($0) })) {
-            ForEach(HotkeyTrigger.allCases) { trigger in
-                Text(trigger.displayName).tag(trigger)
+        if !model.history.records.isEmpty {
+            Menu("Paste Recent Transcript") {
+                ForEach(model.history.records.prefix(10)) { record in
+                    Button(Self.truncated(record.text)) { model.pasteAgain(record) }
+                }
+                Divider()
+                Button("Show All in Settings…") { model.showSettings() }
             }
         }
-        if model.settings.hotkey == .fn {
-            Text("Tip: set Keyboard › “Press 🌐 key to” › Do Nothing")
-        }
 
-        Button("Copy Last Transcript") { model.copyLastTranscript() }
-            .disabled(model.dictation.lastTranscript == nil)
+        Picker("Hotkey", selection: model.binding(\.hotkey)) {
+            ForEach(HotkeyTrigger.allCases) { Text($0.displayName).tag($0) }
+        }
+        Picker("Language", selection: model.binding(\.languageMode)) {
+            ForEach(LanguageMode.allCases) { Text($0.displayName).tag($0) }
+        }
+        Toggle("AI Cleanup (Ollama)", isOn: model.binding(\.cleanup.enabled))
 
         if case .failed = model.modelManager.state {
             Button("Retry Loading Model") { model.retryModelLoad() }
@@ -50,7 +49,14 @@ struct MenuView: View {
 
         Divider()
 
+        Button("Settings…") { model.showSettings() }
+            .keyboardShortcut(",")
+        Button("Setup Guide…") { model.showOnboarding() }
         Button("Quit LocalFlow") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+    }
+
+    private static func truncated(_ text: String) -> String {
+        text.count > 60 ? String(text.prefix(57)) + "…" : text
     }
 }

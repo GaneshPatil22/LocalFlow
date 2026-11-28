@@ -21,12 +21,15 @@ final class FakeRecorder: AudioRecording {
 
 actor FakeTranscriber: Transcribing {
     var result: Result<String, any Error> = .success("Hello SwiftUI")
+    var delay: Duration = .zero
     private(set) var receivedSampleCounts: [Int] = []
 
     func set(_ result: Result<String, any Error>) { self.result = result }
+    func set(delay: Duration) { self.delay = delay }
 
     func transcribe(_ samples: [Float]) async throws -> String {
         receivedSampleCounts.append(samples.count)
+        if delay > .zero { try? await Task.sleep(for: delay) }
         return try result.get()
     }
 }
@@ -71,7 +74,7 @@ struct DictationControllerTests {
             recorder: recorder,
             transcriber: transcriber,
             inserter: inserter,
-            postProcessor: TranscriptPostProcessor(appendTrailingSpace: false),
+            refiner: TranscriptRefiner(options: RefinementOptions(appendTrailingSpace: false)),
             now: { MainActor.assumeIsolated { clock.time } }
         )
         recorder.samples = Self.speech
@@ -155,6 +158,43 @@ struct DictationControllerTests {
         controller.handle(.triggerDown)
         #expect(recorder.startCount == 0)
         #expect(controller.phase == .failed("Model is still loading"))
+    }
+
+    @Test func escapeWhileTranscribingCancelsAndPastesNothing() async {
+        await transcriber.set(delay: .milliseconds(200))
+        controller.handle(.triggerDown)
+        clock.time += 1
+        controller.handle(.triggerUp)
+        let task = controller.processingTask
+        try? await Task.sleep(for: .milliseconds(20))
+
+        controller.handle(.escape)
+        #expect(controller.phase == .idle)
+        await task?.value
+
+        #expect(inserter.inserted.isEmpty)
+        #expect(controller.phase == .idle)
+        // Ready for the next dictation immediately.
+        controller.handle(.triggerDown)
+        #expect(controller.phase == .recording)
+    }
+
+    @Test func reportsTranscriptRecordBeforeInsert() async {
+        inserter.error = InsertionError.secureInputActive
+        var records: [TranscriptRecord] = []
+        controller.onTranscript = { records.append($0) }
+        await transcriber.set(.success("  core learnly rocks "))
+        controller.refiner = TranscriptRefiner(options: RefinementOptions(
+            appendTrailingSpace: true,
+            vocabulary: CustomVocabulary(entries: [VocabularyEntry(term: "CoreLearnly")])
+        ))
+
+        await holdAndRelease()
+
+        #expect(records.count == 1)
+        #expect(records.first?.text == "CoreLearnly rocks")
+        #expect(records.first?.rawText == "core learnly rocks")
+        #expect(records.first?.durationSeconds == 1)
     }
 
     @Test func canDictateAgainAfterCompletion() async {

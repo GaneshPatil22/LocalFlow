@@ -24,7 +24,7 @@ enum PermissionKind: CaseIterable, Identifiable {
         }
     }
 
-    fileprivate var settingsURL: URL {
+    var settingsURL: URL {
         let anchor = switch self {
         case .microphone: "Privacy_Microphone"
         case .accessibility: "Privacy_Accessibility"
@@ -38,11 +38,12 @@ enum PermissionKind: CaseIterable, Identifiable {
 @Observable
 final class PermissionsMonitor {
     private(set) var microphone = false
+    /// The user explicitly denied the mic; only System Settings can fix it now.
+    private(set) var microphoneDenied = false
     private(set) var accessibility = false
     private(set) var inputMonitoring = false
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
-    @ObservationIgnored private let firstLaunchKey = "didRequestPermissionsOnFirstLaunch"
 
     init() { refresh() }
 
@@ -57,16 +58,11 @@ final class PermissionsMonitor {
     }
 
     func refresh() {
-        microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        microphone = micStatus == .authorized
+        microphoneDenied = micStatus == .denied || micStatus == .restricted
         accessibility = AXIsProcessTrusted()
         inputMonitoring = CGPreflightListenEventAccess()
-    }
-
-    /// Shows the system prompts once, on first launch. After that, the menu offers explicit buttons.
-    func requestMissingOnFirstLaunch() {
-        guard !UserDefaults.standard.bool(forKey: firstLaunchKey) else { return }
-        UserDefaults.standard.set(true, forKey: firstLaunchKey)
-        for kind in missing { request(kind, openSettingsIfDenied: false) }
     }
 
     func request(_ kind: PermissionKind, openSettingsIfDenied: Bool = true) {

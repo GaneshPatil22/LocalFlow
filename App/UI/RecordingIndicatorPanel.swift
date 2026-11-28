@@ -8,8 +8,13 @@ import SwiftUI
 @MainActor
 final class RecordingIndicatorController {
     private let state = IndicatorState()
+    private let levelMeter: AudioLevelMeter
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
+
+    init(levelMeter: AudioLevelMeter) {
+        self.levelMeter = levelMeter
+    }
 
     func update(_ phase: DictationPhase) {
         hideTask?.cancel()
@@ -61,7 +66,7 @@ final class RecordingIndicatorController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.contentView = NSHostingView(rootView: IndicatorView(state: state))
+        panel.contentView = NSHostingView(rootView: IndicatorView(state: state, levelMeter: levelMeter))
         return panel
     }
 }
@@ -74,19 +79,13 @@ private final class IndicatorState {
 
 private struct IndicatorView: View {
     let state: IndicatorState
-    @State private var pulse = false
+    let levelMeter: AudioLevelMeter
 
     var body: some View {
         HStack(spacing: 8) {
             switch state.phase {
             case .recording:
-                Circle()
-                    .fill(.red)
-                    .frame(width: 10, height: 10)
-                    .scaleEffect(pulse ? 1.25 : 0.85)
-                    .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulse)
-                    .onAppear { pulse = true }
-                    .onDisappear { pulse = false }
+                LevelBars(levelMeter: levelMeter)
                 Text("Listening")
             case .transcribing:
                 ProgressView().controlSize(.small)
@@ -109,5 +108,26 @@ private struct IndicatorView: View {
         .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
         .padding(6)
         .fixedSize()
+    }
+}
+
+/// Five bars driven by the live mic level, so you can see the app is hearing you.
+private struct LevelBars: View {
+    let levelMeter: AudioLevelMeter
+    private let weights: [Float] = [0.55, 0.8, 1.0, 0.8, 0.55]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+            let level = levelMeter.level
+            HStack(alignment: .center, spacing: 2.5) {
+                ForEach(weights.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(.red)
+                        .frame(width: 3, height: CGFloat(4 + 12 * min(1, level * weights[index] * 1.3)))
+                }
+            }
+            .frame(width: 24, height: 16)
+            .animation(.linear(duration: 0.05), value: level)
+        }
     }
 }

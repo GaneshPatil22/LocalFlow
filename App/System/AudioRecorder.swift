@@ -1,3 +1,4 @@
+import Accelerate
 @preconcurrency import AVFoundation
 import DictationCore
 
@@ -8,7 +9,7 @@ enum AudioRecorderError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .microphoneNotAuthorized: "Microphone access is not granted. Grant it from the LocalFlow menu."
+        case .microphoneNotAuthorized: "Microphone access is not granted. Open LocalFlow › Setup Guide."
         case .noInputDevice: "No audio input device is available."
         case .converterUnavailable: "Couldn't set up audio conversion to 16 kHz."
         }
@@ -19,6 +20,16 @@ enum AudioRecorderError: LocalizedError {
 /// The engine only runs while the hotkey is held, so the orange mic indicator only shows while dictating.
 @MainActor
 final class AudioRecorder: AudioRecording {
+    let levelMeter = AudioLevelMeter()
+
+    /// Core Audio device UID; nil = system default input.
+    var preferredDeviceUID: String? {
+        didSet {
+            guard preferredDeviceUID != oldValue else { return }
+            rebuildEngine()
+        }
+    }
+
     private var engine = AVAudioEngine()
     private let buffer = SampleBuffer()
     private var isRunning = false
@@ -39,6 +50,7 @@ final class AudioRecorder: AudioRecording {
         }
         if isRunning { teardown() }
         _ = buffer.drain()
+        levelMeter.reset()
         try startEngine()
     }
 
@@ -54,6 +66,11 @@ final class AudioRecorder: AudioRecording {
 
     private func startEngine() throws {
         let input = engine.inputNode
+        if let uid = preferredDeviceUID, let deviceID = AudioDevices.deviceID(forUID: uid), let unit = input.audioUnit {
+            // If the chosen device is unplugged we silently fall back to the system default.
+            AudioDevices.setInputDevice(deviceID, on: unit)
+        }
+
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw AudioRecorderError.noInputDevice
@@ -63,7 +80,7 @@ final class AudioRecorder: AudioRecording {
         else { throw AudioRecorderError.converterUnavailable }
         converter.downmix = true
 
-        let processor = TapProcessor(converter: converter, outputFormat: outputFormat, sink: buffer)
+        let processor = TapProcessor(converter: converter, outputFormat: outputFormat, sink: buffer, meter: levelMeter)
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat, block: processor.makeTapBlock())
 
         engine.prepare()
@@ -81,6 +98,7 @@ final class AudioRecorder: AudioRecording {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         isRunning = false
+        levelMeter.reset()
     }
 
     private func rebuildEngine() {
@@ -100,12 +118,14 @@ private final class TapProcessor: @unchecked Sendable {
     private let converter: AVAudioConverter
     private let outputFormat: AVAudioFormat
     private let sink: SampleBuffer
+    private let meter: AudioLevelMeter
     private let ratio: Double
 
-    init(converter: AVAudioConverter, outputFormat: AVAudioFormat, sink: SampleBuffer) {
+    init(converter: AVAudioConverter, outputFormat: AVAudioFormat, sink: SampleBuffer, meter: AudioLevelMeter) {
         self.converter = converter
         self.outputFormat = outputFormat
         self.sink = sink
+        self.meter = meter
         self.ratio = outputFormat.sampleRate / converter.inputFormat.sampleRate
     }
 
@@ -122,8 +142,10 @@ private final class TapProcessor: @unchecked Sendable {
         let status = converter.convert(to: output, error: &error) { _, outStatus in
             feed.next(outStatus)
         }
-        guard status != .error, let channel = output.floatChannelData?[0] else { return }
-        sink.append(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+        guard status != .error, let channel = output.floatChannelData?[0], output.frameLength > 0 else { return }
+        let samples = UnsafeBufferPointer(start: channel, count: Int(output.frameLength))
+        sink.append(samples)
+        meter.update(rms: vDSP.rootMeanSquare(samples))
     }
 }
 

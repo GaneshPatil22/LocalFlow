@@ -11,16 +11,22 @@ enum TranscriberError: LocalizedError {
 /// Owns the WhisperKit instance. Kept resident after loading so each dictation only pays inference cost.
 actor WhisperKitTranscriber: Transcribing {
     private var whisperKit: WhisperKit?
-    private var language = "en"
+    private var languageMode: LanguageMode = .english
+    private var promptText: String?
+    private var promptTokens: [Int]?
 
-    func setLanguage(_ language: String) {
-        self.language = language
+    /// - Parameter prompt: Vocabulary glossary used to bias decoding toward the user's terms, or nil.
+    func configure(languageMode: LanguageMode, prompt: String?) {
+        self.languageMode = languageMode
+        self.promptText = prompt
+        updatePromptTokens()
     }
 
-    func load(modelFolder: URL) async throws {
+    func load(modelFolder: URL, tokenizerFolder: URL) async throws {
         whisperKit = nil
         let config = WhisperKitConfig(
             modelFolder: modelFolder.path,
+            tokenizerFolder: tokenizerFolder,
             verbose: false,
             logLevel: .error,
             prewarm: true,
@@ -28,9 +34,14 @@ actor WhisperKitTranscriber: Transcribing {
             download: false
         )
         let kit = try await WhisperKit(config)
+        whisperKit = kit
+        updatePromptTokens()
         // Warm-up pass so the first real dictation doesn't pay for lazy graph/kernel setup.
         _ = try? await kit.transcribe(audioArray: [Float](repeating: 0, count: 16_000), decodeOptions: decodingOptions())
-        whisperKit = kit
+    }
+
+    func unload() {
+        whisperKit = nil
     }
 
     func transcribe(_ samples: [Float]) async throws -> String {
@@ -39,16 +50,28 @@ actor WhisperKitTranscriber: Transcribing {
         return results.map(\.text).joined(separator: " ")
     }
 
+    private func updatePromptTokens() {
+        guard let tokenizer = whisperKit?.tokenizer, let promptText else {
+            promptTokens = nil
+            return
+        }
+        let begin = tokenizer.specialTokens.specialTokenBegin
+        let tokens = tokenizer.encode(text: " " + promptText).filter { $0 < begin }
+        promptTokens = tokens.isEmpty ? nil : tokens
+    }
+
     private func decodingOptions() -> DecodingOptions {
-        DecodingOptions(
+        let detect = languageMode.whisperLanguage == nil
+        return DecodingOptions(
             verbose: false,
             task: .transcribe,
-            language: language,
+            language: languageMode.whisperLanguage,
             temperature: 0,
-            usePrefillPrompt: true,     // forces the language token; skips language detection
-            detectLanguage: false,
+            usePrefillPrompt: true,     // with a language set, forces it and skips detection
+            detectLanguage: detect,
             skipSpecialTokens: true,
             withoutTimestamps: true,
+            promptTokens: promptTokens,
             suppressBlank: true
         )
     }
