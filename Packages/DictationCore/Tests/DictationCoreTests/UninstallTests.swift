@@ -40,7 +40,7 @@ struct UninstallPlanTests {
     @Test func historyOnly() {
         let options = UninstallOptions(removeModels: false, removeHistory: true)
         let plan = UninstallPlan.make(options: options, home: home, bundleIdentifier: bundleID, ollamaModel: nil)
-        #expect(paths(plan) == ["Application Support/LocalFlow/history.json", "Application Support/LocalFlow/dictation-log.jsonl"] + alwaysRemoved)
+        #expect(paths(plan) == ["Application Support/LocalFlow/history.json", "Application Support/LocalFlow/dictation-log.jsonl", "Application Support/LocalFlow/Recordings/"] + alwaysRemoved)
     }
 
     @Test func keepingEverythingStillRemovesCaches() {

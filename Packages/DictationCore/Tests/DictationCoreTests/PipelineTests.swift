@@ -198,6 +198,19 @@ struct DictationControllerTests {
         #expect(timing?.totalMs == (timing?.transcribeMs ?? 0) + (timing?.refineMs ?? 0) + (timing?.pasteMs ?? 0))
     }
 
+    @Test func handsAudioToRecorderWithMatchingRecordID() async {
+        var audio: [(UUID, Int)] = []
+        var records: [TranscriptRecord] = []
+        controller.onTranscriptAudio = { audio.append(($0, $1.count)) }
+        controller.onTranscript = { records.append($0) }
+
+        await holdAndRelease()
+
+        #expect(audio.count == 1)
+        #expect(audio.first?.0 == records.first?.id)
+        #expect(audio.first?.1 == 16_000)
+    }
+
     @Test func keepsOriginalPreCleanupAndFinalText() async {
         await transcriber.set(.success(" um we built core learnly "))
         controller.refiner = TranscriptRefiner(

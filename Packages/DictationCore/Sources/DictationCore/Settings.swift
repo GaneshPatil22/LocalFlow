@@ -114,12 +114,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var hasCompletedOnboarding = false
     /// Keep a local log of every dictation (all text versions + timings) for tuning and latency tracking.
     public var keepDictationLog = true
+    /// Save the audio of dictations still in recent history (last 20) so they can be replayed and debugged.
+    public var keepRecordings = true
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case hotkey, modelVariant, languageMode, appendTrailingSpace, soundEffects, inputDeviceUID
-        case vocabulary, biasWhisperWithVocabulary, cleanup, hasCompletedOnboarding, keepDictationLog
+        case vocabulary, biasWhisperWithVocabulary, cleanup, hasCompletedOnboarding, keepDictationLog, keepRecordings
     }
 
     /// Tolerant decoding: missing or invalid values fall back to defaults instead of wiping all settings.
@@ -137,6 +139,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         cleanup = c.value(.cleanup, default: d.cleanup)
         hasCompletedOnboarding = c.value(.hasCompletedOnboarding, default: d.hasCompletedOnboarding)
         keepDictationLog = c.value(.keepDictationLog, default: d.keepDictationLog)
+        keepRecordings = c.value(.keepRecordings, default: d.keepRecordings)
     }
 }
 

@@ -36,6 +36,14 @@ final class AppModel {
     @ObservationIgnored private let logStore = DictationLogStore(
         fileURL: URL.applicationSupportDirectory.appending(path: "LocalFlow/dictation-log.jsonl")
     )
+    @ObservationIgnored private let recordingStore = RecordingStore(
+        directory: URL.applicationSupportDirectory.appending(path: "LocalFlow/Recordings", directoryHint: .isDirectory)
+    )
+    /// Ids of history records whose audio is saved (drives the Play button).
+    private(set) var savedRecordings: Set<UUID> = []
+    @ObservationIgnored private var pendingAudio: (id: UUID, samples: [Float])?
+    @ObservationIgnored private var playingSound: NSSound?
+    private(set) var playingRecordingID: UUID?
     @ObservationIgnored private let transcriber = WhisperKitTranscriber()
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored private let inserter = ClipboardInserter(pasteboard: SystemPasteboard(), sendPaste: KeyboardPaster.sendCommandV)
@@ -56,9 +64,46 @@ final class AppModel {
 
     // MARK: - Lifecycle
 
+    private func transcribeFileAndExit(_ path: String) {
+        Task {
+            dictation.refiner = makeRefiner()
+            let vocabulary = CustomVocabulary(entries: settings.vocabulary)
+            let prompt = settings.biasWhisperWithVocabulary ? vocabulary.whisperPrompt() : nil
+            await transcriber.configure(languageMode: settings.languageMode, prompt: prompt)
+            await modelManager.load(variant: settings.modelVariant)
+            guard modelManager.state == .ready else {
+                print("Model failed: \(modelManager.state.shortDescription)")
+                exit(1)
+            }
+            do {
+                let samples = try await transcriber.loadAudio(path: path)
+                let started = Date()
+                let raw = try await transcriber.transcribe(samples)
+                let seconds = Date().timeIntervalSince(started)
+                let refined = await dictation.refiner.refine(raw)
+                print("AUDIO: \(String(format: "%.1f", Double(samples.count) / 16_000)) s, transcribed in \(String(format: "%.2f", seconds)) s")
+                print("RAW: \(raw)")
+                print("TEXT: \(refined?.text ?? "<filtered>")")
+                exit(0)
+            } catch {
+                print("Error: \(error.localizedDescription)")
+                exit(1)
+            }
+        }
+    }
+
     func start() {
+        // Diagnostic: `LocalFlow --transcribe-file <path>` runs the exact dictation transcription path
+        // (same model, options and refiner) on an audio file, prints the result and quits.
+        if let index = CommandLine.arguments.firstIndex(of: "--transcribe-file"),
+           CommandLine.arguments.indices.contains(index + 1) {
+            transcribeFileAndExit(CommandLine.arguments[index + 1])
+            return
+        }
         dictation.onPhaseChange = { [weak self] phase in self?.phaseChanged(phase) }
         dictation.onTranscript = { [weak self] record in self?.record(record) }
+        dictation.onTranscriptAudio = { [weak self] id, samples in self?.pendingAudio = (id, samples) }
+        savedRecordings = Set(history.records.map(\.id).filter(recordingStore.exists))
         dictation.readinessCheck = { [modelManager] in
             modelManager.state == .ready ? nil : "Whisper model isn't ready yet (\(modelManager.state.shortDescription))."
         }
@@ -102,6 +147,10 @@ final class AppModel {
         hotkeyMonitor.trigger = settings.hotkey
         recorder.preferredDeviceUID = settings.inputDeviceUID
         dictation.refiner = makeRefiner()
+        if previous?.keepRecordings == true, !settings.keepRecordings {
+            recordingStore.clear()
+            savedRecordings.removeAll()
+        }
 
         let vocabulary = CustomVocabulary(entries: settings.vocabulary)
         let prompt = settings.biasWhisperWithVocabulary ? vocabulary.whisperPrompt() : nil
@@ -188,11 +237,52 @@ final class AppModel {
 
         history.add(record)
         try? historyStore.save(history)
+        saveRecording(for: record.id)
 
         guard settings.keepDictationLog else { return }
         log.append(record)
         try? logStore.append(record, all: log)
         if log.count > logStore.maxEntries { log.removeFirst(log.count - logStore.maxEntries) }
+    }
+
+    /// Writes the dictation's audio and drops recordings that fell out of history, off the main thread.
+    private func saveRecording(for id: UUID) {
+        let audio = pendingAudio?.id == id ? pendingAudio?.samples : nil
+        pendingAudio = nil
+        guard settings.keepRecordings, let audio else { return }
+        let keep = Set(history.records.map(\.id))
+        let store = recordingStore
+        Task {
+            let saved = await Task.detached(priority: .utility) { () -> Bool in
+                let ok = (try? store.save(audio, id: id)) != nil
+                store.prune(keeping: keep)
+                return ok
+            }.value
+            savedRecordings = savedRecordings.intersection(keep).union(saved ? [id] : [])
+        }
+    }
+
+    func playRecording(_ record: TranscriptRecord) {
+        playingSound?.stop()
+        if playingRecordingID == record.id {
+            playingSound = nil
+            playingRecordingID = nil
+            return
+        }
+        guard let sound = NSSound(contentsOf: recordingStore.url(for: record.id), byReference: true) else { return }
+        sound.delegate = soundDelegate
+        playingSound = sound
+        playingRecordingID = record.id
+        sound.play()
+    }
+
+    @ObservationIgnored private lazy var soundDelegate = SoundFinishDelegate { [weak self] in
+        self?.playingSound = nil
+        self?.playingRecordingID = nil
+    }
+
+    func revealRecording(_ record: TranscriptRecord) {
+        NSWorkspace.shared.activateFileViewerSelecting([recordingStore.url(for: record.id)])
     }
 
     var latencyStats: LatencyStats? { LatencyStats(log) }
@@ -254,11 +344,15 @@ final class AppModel {
     func deleteHistoryRecord(_ record: TranscriptRecord) {
         history.remove(id: record.id)
         try? historyStore.save(history)
+        recordingStore.delete(record.id)
+        savedRecordings.remove(record.id)
     }
 
     func clearHistory() {
         history.clear()
         try? historyStore.save(history)
+        recordingStore.clear()
+        savedRecordings.removeAll()
     }
 
     // MARK: - Launch at login
@@ -468,5 +562,14 @@ enum SoundEffects {
         guard let sound = NSSound(named: cue.soundName)?.copy() as? NSSound else { return }
         sound.volume = 0.35
         sound.play()
+    }
+}
+
+/// NSSound delegate that reports when playback ends (NSSound holds its delegate weakly).
+private final class SoundFinishDelegate: NSObject, NSSoundDelegate {
+    private let onFinish: @MainActor () -> Void
+    init(onFinish: @escaping @MainActor () -> Void) { self.onFinish = onFinish }
+    func sound(_ sound: NSSound, didFinishPlaying flag: Bool) {
+        MainActor.assumeIsolated { onFinish() }
     }
 }

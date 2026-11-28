@@ -24,6 +24,8 @@ public final class DictationController {
     @ObservationIgnored public var onPhaseChange: ((DictationPhase) -> Void)?
     /// Called once per transcript after the paste attempt (also when pasting failed), with timings.
     @ObservationIgnored public var onTranscript: ((TranscriptRecord) -> Void)?
+    /// Called right before `onTranscript` with that record's id and the 16 kHz audio it was made from.
+    @ObservationIgnored public var onTranscriptAudio: ((UUID, [Float]) -> Void)?
     /// Returns a user-facing reason why recording can't start right now (e.g. model still loading), or nil.
     @ObservationIgnored public var readinessCheck: (() -> String?)?
 
@@ -130,7 +132,7 @@ public final class DictationController {
         let pastedAt = now()
 
         let cleanupMs = refined.cleanupSeconds.map { Self.ms($0) }
-        onTranscript?(TranscriptRecord(
+        let record = TranscriptRecord(
             text: refined.text.trimmingCharacters(in: .whitespaces),
             rawText: refined.raw.trimmingCharacters(in: .whitespacesAndNewlines),
             preCleanupText: refined.preCleanupText,
@@ -146,7 +148,9 @@ public final class DictationController {
                 pasteMs: Self.ms(pastedAt - refinedAt),
                 totalMs: Self.ms(pastedAt - releasedAt)
             )
-        ))
+        )
+        onTranscriptAudio?(record.id, samples)
+        onTranscript?(record)
 
         if let pasteError {
             setPhase(.failed(pasteError))

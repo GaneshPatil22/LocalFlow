@@ -47,7 +47,15 @@ actor WhisperKitTranscriber: Transcribing {
     func transcribe(_ samples: [Float]) async throws -> String {
         guard let whisperKit else { throw TranscriberError.notLoaded }
         let results = try await whisperKit.transcribe(audioArray: samples, decodeOptions: decodingOptions())
-        return results.map(\.text).joined(separator: " ")
+        return results
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    /// Loads an audio file as 16 kHz mono samples (diagnostics only).
+    func loadAudio(path: String) throws -> [Float] {
+        try AudioProcessor.loadAudioAsFloatArray(fromPath: path)
     }
 
     private func updatePromptTokens() {
@@ -72,7 +80,12 @@ actor WhisperKitTranscriber: Transcribing {
             skipSpecialTokens: true,
             withoutTimestamps: true,
             promptTokens: promptTokens,
-            suppressBlank: true
+            suppressBlank: true,
+            // Recordings longer than Whisper's 30 s window are split at pauses (energy VAD) and the
+            // chunks decoded in parallel. Without this, WhisperKit cuts blindly every 30 s, which can
+            // drop words that straddle the boundary.
+            concurrentWorkerCount: 4,
+            chunkingStrategy: .vad
         )
     }
 }

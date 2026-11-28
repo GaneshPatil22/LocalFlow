@@ -50,6 +50,7 @@ public struct UninstallPlan: Equatable, Sendable {
             if options.removeHistory {
                 paths.append(appSupport.appending(path: "history.json"))
                 paths.append(appSupport.appending(path: "dictation-log.jsonl"))
+                paths.append(appSupport.appending(path: "Recordings", directoryHint: .isDirectory))
             }
         }
 

@@ -18,7 +18,7 @@ LocalFlow is a free, fully local dictation app for macOS, in the spirit of Wispr
 | 📖 **Custom vocabulary** | Teach it your words (SwiftUI, Xcode, CoreLearnly, Swift Pune, Kubernetes…). It fixes spacing and casing automatically: "core learnly" → **CoreLearnly**. |
 | ✨ **AI cleanup (optional)** | A small local LLM removes "um/uh/you know" and fixes punctuation and casing. If Ollama isn't running, the raw transcript is pasted instead. |
 | 🌏 **English, Hindi, Hinglish** | English by default. Hindi in Devanagari, or Hinglish in Roman script (experimental). |
-| 🕘 **History and dictation log** | Original (Whisper) vs final text with removed and added words highlighted, plus how long each dictation took. Latency stats and a JSON export for tuning. Stored only on your Mac. |
+| 🕘 **History and dictation log** | Original (Whisper) vs final text with removed and added words highlighted, playback of what you actually said, and how long each dictation took. Latency stats and a JSON export for tuning. Stored only on your Mac. |
 | 🔄 **In-app updates** | New versions are announced with a notification, and one click installs them. Updates are verified with LocalFlow's signing key. |
 | 🧭 **Guided setup** | A first-run guide checks Microphone, Accessibility and hotkey access, and tells you exactly what to fix. |
 | 🚀 **Launch at login**, sound cues, live mic level meter, Esc to cancel, microphone picker, multiple model sizes | |
@@ -219,6 +219,7 @@ For module boundaries, the threading model and design decisions, see **[docs/ARC
 - **Stored on your Mac** in `~/Library/Application Support/LocalFlow/`:
   - `Models/`: the speech models.
   - `history.json`: your last 20 transcripts (clear it any time in Settings › History).
+  - `Recordings/`: the audio of the dictations still in recent history (last 20, about 2 MB per minute), so you can replay what you actually said. Turn off **Keep audio** in Settings › History to stop saving them and delete the existing ones.
   - `dictation-log.jsonl`: up to 5,000 past dictations with the original, pre-cleanup and final text, timings and target app, for tuning. Turn it off or clear it in Settings › History.
 - **Settings** live in `UserDefaults` (`com.ganeshpatil.LocalFlow`).
 

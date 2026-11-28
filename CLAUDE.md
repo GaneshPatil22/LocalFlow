@@ -11,6 +11,7 @@ A fully local, Wispr Flow–style dictation app for macOS (Apple Silicon). The u
 - `make reset-permissions`: resets LocalFlow's TCC grants. Use it when permissions show as granted but the hotkey or paste doesn't work.
 - `make logs`: streams the app's unified logs.
 - `make release`: publishes a GitHub release that installed apps receive as an update. Follow `docs/RELEASING.md`: bump **both** `CFBundleShortVersionString` and `CFBundleVersion` (an integer that must increase), and write `release-notes/<version>.md`.
+- `/Applications/LocalFlow.app/Contents/MacOS/LocalFlow --transcribe-file <audio>`: runs the exact dictation transcription path (model, options, refiner) on a file, prints raw and final text, and quits. To debug a bad transcript, use its saved recording in `~/Library/Application Support/LocalFlow/Recordings/<record id>.wav`.
 - `open /Applications/LocalFlow.app --args --show-settings` opens the Settings window on launch, which is handy for checking UI changes.
 
 ## Project layout

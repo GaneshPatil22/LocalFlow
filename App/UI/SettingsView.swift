@@ -374,6 +374,9 @@ private struct HistorySettings: View {
                 Text("Last \(TranscriptHistory.defaultLimit) shown. Everything stays on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                Toggle("Keep audio", isOn: model.binding(\.keepRecordings))
+                    .toggleStyle(.switch).controlSize(.mini)
+                    .help("Save the audio of these recent dictations so you can play back what you actually said.")
                 Button("Clear Recent", role: .destructive) { model.clearHistory() }
                     .disabled(model.history.records.isEmpty)
             }
@@ -458,6 +461,13 @@ private struct HistoryRow: View {
                 if let app = model.appName(for: record.targetApp) { Text(app) }
                 if record.cleanedByLLM { Label("AI", systemImage: "sparkles") }
                 Spacer()
+                if model.savedRecordings.contains(record.id) {
+                    Button { model.playRecording(record) } label: {
+                        Image(systemName: model.playingRecordingID == record.id ? "stop.fill" : "play.fill")
+                    }
+                    .help("Play what you said")
+                    .contextMenu { Button("Show in Finder") { model.revealRecording(record) } }
+                }
                 if changed || record.timing != nil {
                     Button(showCompare ? "Hide Details" : "Compare") { showCompare.toggle() }
                 }
