@@ -1,0 +1,146 @@
+@preconcurrency import AVFoundation
+import DictationCore
+
+enum AudioRecorderError: LocalizedError {
+    case microphoneNotAuthorized
+    case noInputDevice
+    case converterUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .microphoneNotAuthorized: "Microphone access is not granted. Grant it from the LocalFlow menu."
+        case .noInputDevice: "No audio input device is available."
+        case .converterUnavailable: "Couldn't set up audio conversion to 16 kHz."
+        }
+    }
+}
+
+/// AVAudioEngine capture → AVAudioConverter → 16 kHz mono Float32 into a `SampleBuffer`.
+/// The engine only runs while the hotkey is held, so the orange mic indicator only shows while dictating.
+@MainActor
+final class AudioRecorder: AudioRecording {
+    private var engine = AVAudioEngine()
+    private let buffer = SampleBuffer()
+    private var isRunning = false
+    private var configurationObserver: (any NSObjectProtocol)?
+
+    init() {
+        // Device changes (AirPods connecting, default input switched) invalidate the engine graph.
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuildEngine() }
+        }
+    }
+
+    func start() throws {
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            throw AudioRecorderError.microphoneNotAuthorized
+        }
+        if isRunning { teardown() }
+        _ = buffer.drain()
+        try startEngine()
+    }
+
+    func stop() -> [Float] {
+        teardown()
+        return buffer.drain()
+    }
+
+    func cancel() {
+        teardown()
+        _ = buffer.drain()
+    }
+
+    private func startEngine() throws {
+        let input = engine.inputNode
+        let inputFormat = input.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw AudioRecorderError.noInputDevice
+        }
+        guard let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+        else { throw AudioRecorderError.converterUnavailable }
+        converter.downmix = true
+
+        let processor = TapProcessor(converter: converter, outputFormat: outputFormat, sink: buffer)
+        input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat, block: processor.makeTapBlock())
+
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            throw error
+        }
+        isRunning = true
+    }
+
+    private func teardown() {
+        guard isRunning else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        isRunning = false
+    }
+
+    private func rebuildEngine() {
+        let wasRunning = isRunning
+        teardown()
+        engine = AVAudioEngine()
+        if wasRunning {
+            // Keep the samples captured so far and continue on the new device.
+            try? startEngine()
+        }
+    }
+}
+
+/// Runs on the realtime audio thread. Deliberately not main-actor isolated: a closure created in a
+/// @MainActor context would trip Swift 6's runtime isolation check when invoked from the audio thread.
+private final class TapProcessor: @unchecked Sendable {
+    private let converter: AVAudioConverter
+    private let outputFormat: AVAudioFormat
+    private let sink: SampleBuffer
+    private let ratio: Double
+
+    init(converter: AVAudioConverter, outputFormat: AVAudioFormat, sink: SampleBuffer) {
+        self.converter = converter
+        self.outputFormat = outputFormat
+        self.sink = sink
+        self.ratio = outputFormat.sampleRate / converter.inputFormat.sampleRate
+    }
+
+    nonisolated func makeTapBlock() -> AVAudioNodeTapBlock {
+        { [self] buffer, _ in process(buffer) }
+    }
+
+    private func process(_ input: AVAudioPCMBuffer) {
+        let capacity = AVAudioFrameCount(Double(input.frameLength) * ratio) + 32
+        guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return }
+
+        let feed = InputFeed(buffer: input)
+        var error: NSError?
+        let status = converter.convert(to: output, error: &error) { _, outStatus in
+            feed.next(outStatus)
+        }
+        guard status != .error, let channel = output.floatChannelData?[0] else { return }
+        sink.append(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+    }
+}
+
+/// Hands the converter one buffer, then reports "no data now" so the converter keeps its resampler state.
+private final class InputFeed: @unchecked Sendable {
+    private let buffer: AVAudioPCMBuffer
+    private var consumed = false
+
+    init(buffer: AVAudioPCMBuffer) { self.buffer = buffer }
+
+    func next(_ status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+        if consumed {
+            status.pointee = .noDataNow
+            return nil
+        }
+        consumed = true
+        status.pointee = .haveData
+        return buffer
+    }
+}

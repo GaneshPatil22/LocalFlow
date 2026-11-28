@@ -1,0 +1,12 @@
+// Code signing. Defaults to ad-hoc signing so anyone can build.
+// Ad-hoc caveat: macOS ties Accessibility/Input Monitoring grants to the signature,
+// so with ad-hoc signing you must re-grant after every rebuild.
+//
+// For stable grants, copy Signing.local.xcconfig.example to Signing.local.xcconfig
+// (gitignored) and put your Apple Development team ID in it.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+PROVISIONING_PROFILE_SPECIFIER =
+
+#include? "Signing.local.xcconfig"

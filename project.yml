@@ -1,0 +1,66 @@
+name: LocalFlow
+
+options:
+  bundleIdPrefix: com.ganeshpatil
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+
+packages:
+  WhisperKit:
+    url: https://github.com/argmaxinc/WhisperKit
+    exactVersion: 1.1.1
+  DictationCore:
+    path: Packages/DictationCore
+
+targets:
+  LocalFlow:
+    type: application
+    platform: macOS
+    # Signing lives in xcconfig so personal team IDs stay out of git (see Config/Signing.xcconfig).
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
+    sources:
+      - path: App
+    dependencies:
+      - package: WhisperKit
+        product: WhisperKit
+      - package: DictationCore
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: LocalFlow
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.productivity
+        NSMicrophoneUsageDescription: LocalFlow records your voice while you hold the dictation hotkey and transcribes it on-device.
+    entitlements:
+      path: App/LocalFlow.entitlements
+      properties:
+        com.apple.security.app-sandbox: false
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ganeshpatil.LocalFlow
+        PRODUCT_NAME: LocalFlow
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: NO
+        COMBINE_HIDPI_IMAGES: YES
+
+schemes:
+  LocalFlow:
+    build:
+      targets:
+        LocalFlow: all
+    run:
+      config: Debug
+    archive:
+      config: Release
