@@ -22,7 +22,7 @@ public final class DictationController {
     @ObservationIgnored public var refiner: TranscriptRefiner
     /// Called on every phase change (drives the floating indicator and sound cues).
     @ObservationIgnored public var onPhaseChange: ((DictationPhase) -> Void)?
-    /// Called for every successful transcript, before insertion (so history survives paste failures).
+    /// Called once per transcript after the paste attempt (also when pasting failed), with timings.
     @ObservationIgnored public var onTranscript: ((TranscriptRecord) -> Void)?
     /// Returns a user-facing reason why recording can't start right now (e.g. model still loading), or nil.
     @ObservationIgnored public var readinessCheck: (() -> String?)?
@@ -80,10 +80,11 @@ public final class DictationController {
             setPhase(.idle)
 
         case .stopAndTranscribe:
+            let releasedAt = now()
             let samples = recorder.stop()
             generation += 1
             let current = generation
-            processingTask = Task { await self.process(samples, generation: current) }
+            processingTask = Task { await self.process(samples, releasedAt: releasedAt, generation: current) }
 
         case .cancelProcessing:
             generation += 1
@@ -92,7 +93,7 @@ public final class DictationController {
         }
     }
 
-    private func process(_ samples: [Float], generation current: Int) async {
+    private func process(_ samples: [Float], releasedAt: TimeInterval, generation current: Int) async {
         var isCurrent: Bool { current == generation && !Task.isCancelled }
         defer { if current == generation { machine.finishProcessing() } }
 
@@ -102,27 +103,60 @@ public final class DictationController {
         }
 
         setPhase(.transcribing)
+        let raw: String
         do {
-            let raw = try await transcriber.transcribe(samples)
-            guard isCurrent else { return }
-            guard let refined = await refiner.refine(raw) else {
-                if isCurrent { setPhase(.idle) }
-                return
-            }
-            guard isCurrent else { return }
-
-            lastTranscript = refined.text
-            onTranscript?(TranscriptRecord(
-                text: refined.text.trimmingCharacters(in: .whitespaces),
-                rawText: refined.raw.trimmingCharacters(in: .whitespacesAndNewlines),
-                cleanedByLLM: refined.cleanedByLLM,
-                durationSeconds: Double(samples.count) / 16_000
-            ))
-            try await inserter.insert(refined.text)
-            setPhase(.idle)
+            raw = try await transcriber.transcribe(samples)
         } catch {
             if isCurrent { setPhase(.failed(error.localizedDescription)) }
+            return
         }
+        guard isCurrent else { return }
+        let transcribedAt = now()
+
+        guard let refined = await refiner.refine(raw) else {
+            if isCurrent { setPhase(.idle) }
+            return
+        }
+        guard isCurrent else { return }
+        let refinedAt = now()
+        lastTranscript = refined.text
+
+        var pasteError: String?
+        do {
+            try await inserter.insert(refined.text)
+        } catch {
+            pasteError = error.localizedDescription
+        }
+        let pastedAt = now()
+
+        let cleanupMs = refined.cleanupSeconds.map { Self.ms($0) }
+        onTranscript?(TranscriptRecord(
+            text: refined.text.trimmingCharacters(in: .whitespaces),
+            rawText: refined.raw.trimmingCharacters(in: .whitespacesAndNewlines),
+            preCleanupText: refined.preCleanupText,
+            cleanedByLLM: refined.cleanedByLLM,
+            cleanupFailure: refined.cleanupFailure,
+            pasteError: pasteError,
+            durationSeconds: Double(samples.count) / 16_000,
+            timing: DictationTiming(
+                audioSeconds: Double(samples.count) / 16_000,
+                transcribeMs: Self.ms(transcribedAt - releasedAt),
+                refineMs: max(0, Self.ms(refinedAt - transcribedAt) - (cleanupMs ?? 0)),
+                cleanupMs: cleanupMs,
+                pasteMs: Self.ms(pastedAt - refinedAt),
+                totalMs: Self.ms(pastedAt - releasedAt)
+            )
+        ))
+
+        if let pasteError {
+            setPhase(.failed(pasteError))
+        } else {
+            setPhase(.idle)
+        }
+    }
+
+    private static func ms(_ seconds: TimeInterval) -> Int {
+        Int((seconds * 1000).rounded())
     }
 
     private func setPhase(_ newPhase: DictationPhase) {

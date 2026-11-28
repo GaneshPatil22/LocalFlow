@@ -120,6 +120,14 @@ Small local models are fast (`qwen2.5:3b` takes about 150–300 ms warm) but eag
 - Sanitizing strips `<think>` blocks, echoed tags, quotes and "Here is the cleaned text:" preambles.
 - Any failure falls back to the raw (vocabulary-fixed) transcript.
 
+### Measuring what happened
+Every dictation produces a `TranscriptRecord` after the paste attempt. It holds:
+- three text versions: raw Whisper, pre-cleanup (after filters and vocabulary) and final
+- `DictationTiming`, measured from key release with the controller's injected clock: Whisper, filters, LLM cleanup, paste, total
+- context added by the app: target app bundle ID, model, language, cleanup model
+
+`ClipboardInserter.insert` returns as soon as ⌘V is posted and restores the clipboard in a background task, so the 250 ms restore wait isn't counted as lag or blocking the next dictation. Back-to-back dictations reuse the pending snapshot so the user's real clipboard is what gets restored. Records go to the 20-item history and to an append-only JSONL log (capped at 5,000 entries) that feeds `LatencyStats` and the JSON export.
+
 ### Hallucination filtering
 Whisper invents text on silence ("Thanks for watching!", "[BLANK_AUDIO]", "you"). Layers of defence:
 1. An RMS energy gate means silent clips are never sent.
@@ -175,6 +183,8 @@ TCC grants are keyed to the code signature. `Config/Signing.xcconfig` defaults t
 | `DictationCore/Vocabulary.swift` | Glossary prompt; deterministic term rewriting |
 | `DictationCore/OllamaCleaner.swift` | Ollama chat client, prompt, timeout, guard, sanitizing |
 | `DictationCore/ClipboardInserter.swift` | Snapshot → write → paste → conditional restore |
-| `DictationCore/TranscriptHistory.swift` | Last-20 history model and JSON store |
+| `DictationCore/TranscriptHistory.swift` | `TranscriptRecord` (text versions, timing, context), last-20 history and JSON store |
+| `DictationCore/DictationLog.swift` | JSONL dictation log (capped), export, `LatencyStats` (median/p90) |
+| `DictationCore/TextDiff.swift` | Word-level LCS diff for the Compare view |
 | `DictationCore/SampleBuffer.swift` | Thread-safe sample accumulator, RMS, level meter |
 | `DictationCore/Settings.swift` | Settings model with tolerant decoding; `UserDefaults` store |

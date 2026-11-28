@@ -22,13 +22,16 @@ final class FakeRecorder: AudioRecording {
 actor FakeTranscriber: Transcribing {
     var result: Result<String, any Error> = .success("Hello SwiftUI")
     var delay: Duration = .zero
+    var onTranscribe: (@Sendable () -> Void)?
     private(set) var receivedSampleCounts: [Int] = []
 
     func set(_ result: Result<String, any Error>) { self.result = result }
     func set(delay: Duration) { self.delay = delay }
+    func set(onTranscribe: @escaping @Sendable () -> Void) { self.onTranscribe = onTranscribe }
 
     func transcribe(_ samples: [Float]) async throws -> String {
         receivedSampleCounts.append(samples.count)
+        onTranscribe?()
         if delay > .zero { try? await Task.sleep(for: delay) }
         return try result.get()
     }
@@ -179,7 +182,46 @@ struct DictationControllerTests {
         #expect(controller.phase == .recording)
     }
 
-    @Test func reportsTranscriptRecordBeforeInsert() async {
+    @Test func recordsTimingsForEachStage() async {
+        let clock = clock
+        await transcriber.set(onTranscribe: { @Sendable in Task { @MainActor in clock.time += 0.4 } })
+        await transcriber.set(delay: .milliseconds(30))
+        var records: [TranscriptRecord] = []
+        controller.onTranscript = { records.append($0) }
+
+        await holdAndRelease()
+
+        let timing = try? #require(records.first?.timing)
+        #expect(timing?.audioSeconds == 1)
+        #expect(timing?.transcribeMs == 400)
+        #expect(timing?.cleanupMs == nil)
+        #expect(timing?.totalMs == (timing?.transcribeMs ?? 0) + (timing?.refineMs ?? 0) + (timing?.pasteMs ?? 0))
+    }
+
+    @Test func keepsOriginalPreCleanupAndFinalText() async {
+        await transcriber.set(.success(" um we built core learnly "))
+        controller.refiner = TranscriptRefiner(
+            options: RefinementOptions(
+                appendTrailingSpace: true,
+                vocabulary: CustomVocabulary(entries: [VocabularyEntry(term: "CoreLearnly")]),
+                cleanupEnabled: true
+            ),
+            cleaner: FakeCleaner(result: .success("We built CoreLearnly."))
+        )
+        var records: [TranscriptRecord] = []
+        controller.onTranscript = { records.append($0) }
+
+        await holdAndRelease()
+
+        let record = records.first
+        #expect(record?.rawText == "um we built core learnly")
+        #expect(record?.preCleanupText == "um we built CoreLearnly")
+        #expect(record?.text == "We built CoreLearnly.")
+        #expect(record?.cleanedByLLM == true)
+        #expect(record?.timing?.cleanupMs != nil)
+    }
+
+    @Test func reportsTranscriptRecordEvenWhenPasteFails() async {
         inserter.error = InsertionError.secureInputActive
         var records: [TranscriptRecord] = []
         controller.onTranscript = { records.append($0) }
@@ -195,6 +237,8 @@ struct DictationControllerTests {
         #expect(records.first?.text == "CoreLearnly rocks")
         #expect(records.first?.rawText == "core learnly rocks")
         #expect(records.first?.durationSeconds == 1)
+        #expect(records.first?.pasteError == InsertionError.secureInputActive.localizedDescription)
+        #expect(controller.phase == .failed(InsertionError.secureInputActive.localizedDescription))
     }
 
     @Test func canDictateAgainAfterCompletion() async {
@@ -254,6 +298,7 @@ struct ClipboardInserterTests {
         }
 
         try await inserter.insert("dictated")
+        await inserter.pendingRestore?.value
 
         #expect(clipboardAtPasteTime == "dictated")
         #expect(pasteboard.items == original)
@@ -266,6 +311,7 @@ struct ClipboardInserterTests {
         }
 
         try await inserter.insert("dictated")
+        await inserter.pendingRestore?.value
 
         #expect(pasteboard.string == "user copied this")
     }
@@ -285,6 +331,25 @@ struct ClipboardInserterTests {
     @Test func emptyClipboardIsRestoredAsEmpty() async throws {
         let inserter = ClipboardInserter(pasteboard: pasteboard, restoreDelay: .zero) {}
         try await inserter.insert("dictated")
+        await inserter.pendingRestore?.value
         #expect(pasteboard.items.isEmpty)
+    }
+
+    @Test func insertReturnsBeforeRestore() async throws {
+        pasteboard.items = original
+        let inserter = ClipboardInserter(pasteboard: pasteboard, restoreDelay: .seconds(5)) {}
+        try await inserter.insert("dictated")
+        // Returned immediately after ⌘V: the transcript is still on the clipboard.
+        #expect(pasteboard.string == "dictated")
+        inserter.pendingRestore?.cancel()
+    }
+
+    @Test func backToBackDictationsRestoreTheUsersClipboard() async throws {
+        pasteboard.items = original
+        let inserter = ClipboardInserter(pasteboard: pasteboard, restoreDelay: .milliseconds(100)) {}
+        try await inserter.insert("first")
+        try await inserter.insert("second") // before the first restore fired
+        await inserter.pendingRestore?.value
+        #expect(pasteboard.items == original)
     }
 }

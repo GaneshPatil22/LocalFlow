@@ -47,7 +47,10 @@ public struct UninstallPlan: Equatable, Sendable {
             paths.append(appSupport) // everything LocalFlow ever stored there
         } else {
             if options.removeModels { paths.append(appSupport.appending(path: "Models", directoryHint: .isDirectory)) }
-            if options.removeHistory { paths.append(appSupport.appending(path: "history.json")) }
+            if options.removeHistory {
+                paths.append(appSupport.appending(path: "history.json"))
+                paths.append(appSupport.appending(path: "dictation-log.jsonl"))
+            }
         }
 
         // Always: caches and other system-managed per-app leftovers (incl. Sparkle's update cache).

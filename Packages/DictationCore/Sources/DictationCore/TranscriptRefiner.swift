@@ -23,9 +23,13 @@ public struct RefinedTranscript: Sendable, Equatable {
     public var raw: String
     /// Ready to insert (includes the trailing space if enabled).
     public var text: String
+    /// Text after filters/vocabulary, right before the LLM (nil if cleanup didn't run).
+    public var preCleanupText: String?
     public var cleanedByLLM: Bool
     /// Why the LLM pass was skipped, if it was attempted and failed.
     public var cleanupFailure: String?
+    /// Time spent in the LLM pass (nil if it didn't run).
+    public var cleanupSeconds: Double?
 }
 
 /// raw Whisper text → filter hallucinations → (transliterate) → vocabulary → (LLM cleanup, with fallback) → vocabulary.
@@ -49,7 +53,15 @@ public struct TranscriptRefiner: Sendable {
 
         var cleanedByLLM = false
         var cleanupFailure: String?
+        var preCleanupText: String?
+        var cleanupSeconds: Double?
         if options.cleanupEnabled, let cleaner {
+            preCleanupText = text
+            let started = ContinuousClock.now
+            defer {
+                let elapsed = ContinuousClock.now - started
+                cleanupSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+            }
             do {
                 let cleaned = try await cleaner.clean(text, glossary: options.vocabulary.terms)
                 // Re-apply: small models sometimes "fix" CoreLearnly into Core Learnly.
@@ -61,7 +73,10 @@ public struct TranscriptRefiner: Sendable {
         }
 
         if options.appendTrailingSpace { text += " " }
-        return RefinedTranscript(raw: raw, text: text, cleanedByLLM: cleanedByLLM, cleanupFailure: cleanupFailure)
+        return RefinedTranscript(
+            raw: raw, text: text, preCleanupText: preCleanupText,
+            cleanedByLLM: cleanedByLLM, cleanupFailure: cleanupFailure, cleanupSeconds: cleanupSeconds
+        )
     }
 }
 

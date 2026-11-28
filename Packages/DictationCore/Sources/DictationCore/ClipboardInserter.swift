@@ -47,11 +47,18 @@ public enum InsertionError: Error, Equatable, LocalizedError {
 }
 
 /// Inserts text by: snapshot clipboard → write text → ⌘V → restore clipboard (if nobody else touched it).
+/// `insert` returns as soon as ⌘V is posted; the restore happens in the background after `restoreDelay`,
+/// so dictation latency isn't padded by the restore wait.
 @MainActor
 public final class ClipboardInserter: TextInserting {
     private let pasteboard: any PasteboardProtocol
     private let restoreDelay: Duration
     private let sendPaste: @MainActor () throws -> Void
+    /// The pending background restore, exposed so tests can await it.
+    public private(set) var pendingRestore: Task<Void, Never>?
+    /// The user's real clipboard while a restore is pending, so back-to-back dictations restore it
+    /// instead of the previous transcript.
+    private var pendingSnapshot: [PasteboardItemSnapshot]?
 
     /// - Parameters:
     ///   - restoreDelay: Target apps read the pasteboard asynchronously after receiving ⌘V; restoring too early pastes the old content.
@@ -67,17 +74,26 @@ public final class ClipboardInserter: TextInserting {
     }
 
     public func insert(_ text: String) async throws {
-        let saved = pasteboard.snapshot()
+        let saved = pendingSnapshot ?? pasteboard.snapshot()
+        pendingRestore?.cancel()
+        pendingRestore = nil
+        pendingSnapshot = nil
+
         pasteboard.writeTransientString(text)
         let ourChangeCount = pasteboard.changeCount
 
         // On failure, leave the transcript on the clipboard so the user can paste it manually.
         try sendPaste()
 
-        try? await Task.sleep(for: restoreDelay)
-
-        // If the user (or another app) copied something meanwhile, don't clobber it.
-        guard pasteboard.changeCount == ourChangeCount else { return }
-        pasteboard.restore(saved)
+        pendingSnapshot = saved
+        let delay = restoreDelay
+        pendingRestore = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            self.pendingSnapshot = nil
+            // If the user (or another app) copied something meanwhile, don't clobber it.
+            guard self.pasteboard.changeCount == ourChangeCount else { return }
+            self.pasteboard.restore(saved)
+        }
     }
 }

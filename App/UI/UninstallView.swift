@@ -34,7 +34,7 @@ struct UninstallView: View {
             GroupBox("Also remove") {
                 VStack(alignment: .leading, spacing: 10) {
                     choice("Speech models", detail: size(info?.modelsBytes), isOn: $options.removeModels)
-                    choice("Transcript history", detail: info.map { "\($0.historyCount) transcripts" }, isOn: $options.removeHistory)
+                    choice("Transcript history and dictation log", detail: info.map { "\($0.historyCount) dictations" }, isOn: $options.removeHistory)
                     choice("Settings and vocabulary", detail: info?.settingsSummary, isOn: $options.removeSettings)
                     if let ollama = info?.ollamaModel {
                         choice("Ollama cleanup model (\(ollama.name))",

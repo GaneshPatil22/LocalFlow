@@ -16,6 +16,8 @@ final class AppModel {
 
     private(set) var settings: AppSettings
     private(set) var history: TranscriptHistory
+    /// Long-term dictation log (oldest first) for tuning and latency tracking.
+    private(set) var log: [TranscriptRecord]
     private(set) var isHotkeyActive = false
     private(set) var ollamaStatus: OllamaStatus = .unknown
     private(set) var launchAtLoginError: String?
@@ -31,6 +33,9 @@ final class AppModel {
     @ObservationIgnored private let historyStore = HistoryStore(
         fileURL: URL.applicationSupportDirectory.appending(path: "LocalFlow/history.json")
     )
+    @ObservationIgnored private let logStore = DictationLogStore(
+        fileURL: URL.applicationSupportDirectory.appending(path: "LocalFlow/dictation-log.jsonl")
+    )
     @ObservationIgnored private let transcriber = WhisperKitTranscriber()
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored private let inserter = ClipboardInserter(pasteboard: SystemPasteboard(), sendPaste: KeyboardPaster.sendCommandV)
@@ -42,6 +47,7 @@ final class AppModel {
         let settings = store.load()
         self.settings = settings
         history = historyStore.load()
+        log = logStore.load()
         hotkeyMonitor = HotkeyMonitor(trigger: settings.hotkey)
         indicator = RecordingIndicatorController(levelMeter: recorder.levelMeter)
         modelManager = ModelManager(transcriber: transcriber)
@@ -174,9 +180,58 @@ final class AppModel {
     // MARK: - History
 
     private func record(_ record: TranscriptRecord) {
+        var record = record
+        record.targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        record.modelVariant = modelManager.loadedVariant ?? settings.modelVariant
+        record.languageMode = settings.languageMode.rawValue
+        record.cleanupModel = settings.cleanup.enabled ? settings.cleanup.model : nil
+
         history.add(record)
         try? historyStore.save(history)
+
+        guard settings.keepDictationLog else { return }
+        log.append(record)
+        try? logStore.append(record, all: log)
+        if log.count > logStore.maxEntries { log.removeFirst(log.count - logStore.maxEntries) }
     }
+
+    var latencyStats: LatencyStats? { LatencyStats(log) }
+
+    func exportLog() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "localflow-dictation-log-\(Date().formatted(.iso8601.year().month().day())).json"
+        panel.allowedContentTypes = [.json]
+        NSApp.activate()
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try DictationLogStore.exportJSON(log).write(to: url, options: [.atomic])
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
+    }
+
+    func revealLog() {
+        NSWorkspace.shared.activateFileViewerSelecting([logStore.fileURL])
+    }
+
+    func clearLog() {
+        log.removeAll()
+        try? logStore.clear()
+    }
+
+    /// Human-readable app name for a bundle ID ("Slack" for com.tinyspeck.slackmacgap).
+    func appName(for bundleID: String?) -> String? {
+        guard let bundleID else { return nil }
+        if let cached = appNameCache[bundleID] { return cached }
+        let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            .map { FileManager.default.displayName(atPath: $0.path(percentEncoded: false)).replacingOccurrences(of: ".app", with: "") }
+            ?? bundleID
+        appNameCache[bundleID] = name
+        return name
+    }
+    @ObservationIgnored private var appNameCache: [String: String] = [:]
 
     func copy(_ record: TranscriptRecord) {
         NSPasteboard.general.clearContents()
@@ -305,7 +360,7 @@ final class AppModel {
         }
         return UninstallInfo(
             modelsBytes: modelsBytes,
-            historyCount: history.records.count,
+            historyCount: max(history.records.count, log.count),
             settingsSummary: "\(settings.vocabulary.count) vocabulary terms, hotkey, language and other preferences",
             ollamaModel: ollamaModel
         )

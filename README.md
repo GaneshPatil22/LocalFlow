@@ -18,7 +18,7 @@ LocalFlow is a free, fully local dictation app for macOS, in the spirit of Wispr
 | 📖 **Custom vocabulary** | Teach it your words (SwiftUI, Xcode, CoreLearnly, Swift Pune, Kubernetes…). It fixes spacing and casing automatically: "core learnly" → **CoreLearnly**. |
 | ✨ **AI cleanup (optional)** | A small local LLM removes "um/uh/you know" and fixes punctuation and casing. If Ollama isn't running, the raw transcript is pasted instead. |
 | 🌏 **English, Hindi, Hinglish** | English by default. Hindi in Devanagari, or Hinglish in Roman script (experimental). |
-| 🕘 **History** | Your last 20 transcripts, stored only on your Mac. Paste one again from the menu if a paste went to the wrong place. |
+| 🕘 **History and dictation log** | Original (Whisper) vs final text with removed and added words highlighted, plus how long each dictation took. Latency stats and a JSON export for tuning. Stored only on your Mac. |
 | 🔄 **In-app updates** | New versions are announced with a notification, and one click installs them. Updates are verified with LocalFlow's signing key. |
 | 🧭 **Guided setup** | A first-run guide checks Microphone, Accessibility and hotkey access, and tells you exactly what to fix. |
 | 🚀 **Launch at login**, sound cues, live mic level meter, Esc to cancel, microphone picker, multiple model sizes | |
@@ -127,7 +127,10 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 
 **AI Cleanup.** Toggle, model, endpoint, timeout, a connection check, and a *Run Cleanup* box to test with sample text.
 
-**History.** The last 20 transcripts with date, duration and whether AI cleaned them. You can show the raw Whisper output, copy, delete, or clear all.
+**History.**
+- Latency stats across your dictation log: median, p90 and slowest time from key release to paste, plus per-stage medians for Whisper, AI cleanup and paste, and the cleanup failure rate.
+- Each recent dictation shows the target app, the total time (orange if over 1.5 s) and a **Compare** view: the original Whisper text, the text before AI cleanup, and a word diff (removed in red strikethrough, added in green) with a timing breakdown.
+- **Export Log…** saves everything as JSON, which is useful for spotting where cleanup removes too much or where the lag comes from. **Keep log** turns logging off.
 
 ---
 
@@ -216,6 +219,7 @@ For module boundaries, the threading model and design decisions, see **[docs/ARC
 - **Stored on your Mac** in `~/Library/Application Support/LocalFlow/`:
   - `Models/`: the speech models.
   - `history.json`: your last 20 transcripts (clear it any time in Settings › History).
+  - `dictation-log.jsonl`: up to 5,000 past dictations with the original, pre-cleanup and final text, timings and target app, for tuning. Turn it off or clear it in Settings › History.
 - **Settings** live in `UserDefaults` (`com.ganeshpatil.LocalFlow`).
 
 ---

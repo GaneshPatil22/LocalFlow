@@ -357,21 +357,73 @@ private struct HistorySettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            LatencySummary(model: model)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            Divider()
             if model.history.records.isEmpty {
-                ContentUnavailableView("No transcripts yet", systemImage: "waveform",
-                                       description: Text("Your last \(TranscriptHistory.defaultLimit) dictations appear here, stored only on this Mac."))
+                ContentUnavailableView("No dictations yet", systemImage: "waveform",
+                                       description: Text("Your recent dictations appear here with the original and final text and how long each took."))
             } else {
                 List(model.history.records) { record in
                     HistoryRow(model: model, record: record)
                 }
-                HStack {
-                    Text("Last \(TranscriptHistory.defaultLimit) dictations, stored locally in ~/Library/Application Support/LocalFlow/history.json")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Clear All", role: .destructive) { model.clearHistory() }
-                }
-                .padding(10)
             }
+            Divider()
+            HStack {
+                Text("Last \(TranscriptHistory.defaultLimit) shown. Everything stays on this Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear Recent", role: .destructive) { model.clearHistory() }
+                    .disabled(model.history.records.isEmpty)
+            }
+            .padding(10)
+        }
+    }
+}
+
+private struct LatencySummary: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Dictation log").font(.headline)
+                Text("\(model.log.count) logged").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Toggle("Keep log", isOn: model.binding(\.keepDictationLog))
+                    .toggleStyle(.switch).controlSize(.mini)
+            }
+            if let stats = model.latencyStats {
+                HStack(spacing: 14) {
+                    metric("Median", ms(stats.medianTotalMs))
+                    metric("p90", ms(stats.p90TotalMs))
+                    metric("Slowest", ms(stats.maxTotalMs))
+                    Divider().frame(height: 26)
+                    metric("Whisper", ms(stats.medianTranscribeMs))
+                    if let cleanup = stats.medianCleanupMs { metric("Cleanup", ms(cleanup)) }
+                    metric("Paste", ms(stats.medianPasteMs))
+                    if let rate = stats.cleanupFailureRate { metric("Cleanup fails", "\(Int(rate * 100))%") }
+                }
+                Text("Time from releasing the key to the text being pasted. Whisper, Cleanup and Paste are medians per stage.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("Latency stats appear after your first dictation.").font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Button("Export Log…") { model.exportLog() }.disabled(model.log.isEmpty)
+                Button("Show in Finder") { model.revealLog() }.disabled(model.log.isEmpty)
+                Spacer()
+                Button("Clear Log", role: .destructive) { model.clearLog() }.disabled(model.log.isEmpty)
+            }
+            .controlSize(.small)
+        }
+    }
+
+    private func metric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value).font(.system(.callout, design: .rounded).weight(.semibold)).monospacedDigit()
+            Text(title).font(.caption2).foregroundStyle(.secondary)
         }
     }
 }
@@ -379,21 +431,35 @@ private struct HistorySettings: View {
 private struct HistoryRow: View {
     let model: AppModel
     let record: TranscriptRecord
-    @State private var showRaw = false
+    @State private var showCompare = false
+
+    private var changed: Bool { record.rawText != record.text }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(record.text).textSelection(.enabled)
-            if showRaw, record.rawText != record.text {
-                Text("Raw: \(record.rawText)").font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+
+            if let problem = record.pasteError ?? record.cleanupFailure {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
             }
+
+            if showCompare {
+                CompareView(record: record)
+            }
+
             HStack(spacing: 10) {
                 Text(record.date, format: .dateTime.day().month().hour().minute())
-                Text(String(format: "%.1f s", record.durationSeconds))
-                if record.cleanedByLLM { Label("AI cleaned", systemImage: "sparkles") }
+                if let timing = record.timing {
+                    Label(ms(timing.totalMs), systemImage: "stopwatch")
+                        .foregroundStyle(timing.totalMs > 1500 ? .orange : .secondary)
+                        .help(breakdown(timing))
+                }
+                if let app = model.appName(for: record.targetApp) { Text(app) }
+                if record.cleanedByLLM { Label("AI", systemImage: "sparkles") }
                 Spacer()
-                if record.rawText != record.text {
-                    Button(showRaw ? "Hide Raw" : "Show Raw") { showRaw.toggle() }
+                if changed || record.timing != nil {
+                    Button(showCompare ? "Hide Details" : "Compare") { showCompare.toggle() }
                 }
                 Button("Copy") { model.copy(record) }
                 Button(role: .destructive) { model.deleteHistoryRecord(record) } label: { Image(systemName: "trash") }
@@ -404,4 +470,81 @@ private struct HistoryRow: View {
         }
         .padding(.vertical, 4)
     }
+
+    private func breakdown(_ timing: DictationTiming) -> String {
+        var parts = ["Whisper \(ms(timing.transcribeMs))", "filters \(ms(timing.refineMs))"]
+        if let cleanup = timing.cleanupMs { parts.append("AI cleanup \(ms(cleanup))") }
+        parts.append("paste \(ms(timing.pasteMs))")
+        return parts.joined(separator: " · ") + String(format: " · audio %.1f s", timing.audioSeconds)
+    }
+}
+
+/// Original vs final with removed words struck through in red and added words in green.
+private struct CompareView: View {
+    let record: TranscriptRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            labeled("Original (Whisper)") { Text(record.rawText).textSelection(.enabled) }
+            if let pre = record.preCleanupText, pre != record.rawText {
+                labeled("Before AI cleanup") { Text(pre).textSelection(.enabled) }
+            }
+            labeled("Changes") { Text(diff(from: record.rawText, to: record.text)) }
+            if let timing = record.timing {
+                labeled("Timing") {
+                    HStack(spacing: 10) {
+                        chip("Total", timing.totalMs)
+                        chip("Whisper", timing.transcribeMs)
+                        chip("Filters", timing.refineMs)
+                        if let cleanup = timing.cleanupMs { chip("AI cleanup", cleanup) }
+                        chip("Paste", timing.pasteMs)
+                        Text(String(format: "audio %.1f s", timing.audioSeconds)).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            if let model = record.modelVariant {
+                Text([model, record.languageMode, record.cleanupModel].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+        .font(.callout)
+        .padding(8)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func labeled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    private func chip(_ title: String, _ value: Int) -> some View {
+        Text("\(title) \(ms(value))").monospacedDigit()
+    }
+
+    private func diff(from original: String, to revised: String) -> AttributedString {
+        var result = AttributedString()
+        for (index, token) in TextDiff.words(from: original, to: revised).enumerated() {
+            if index > 0 { result += AttributedString(" ") }
+            switch token {
+            case let .same(word):
+                result += AttributedString(word)
+            case let .removed(word):
+                var part = AttributedString(word)
+                part.foregroundColor = .red
+                part.strikethroughStyle = .single
+                result += part
+            case let .added(word):
+                var part = AttributedString(word)
+                part.foregroundColor = .green
+                result += part
+            }
+        }
+        return result
+    }
+}
+
+private func ms(_ value: Int) -> String {
+    value >= 1000 ? String(format: "%.1f s", Double(value) / 1000) : "\(value) ms"
 }
