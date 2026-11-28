@@ -262,6 +262,12 @@ All business logic lives in `DictationCore` behind protocols (`AudioRecording`, 
 - Voice commands ("new line", "delete that")
 - Layout-aware ⌘V for non-QWERTY keyboards
 
+## License
+
+[MIT](LICENSE) © 2026 Ganesh Patil. Free to use, modify and share.
+
+Third-party components keep their own licenses: WhisperKit (MIT), OpenAI Whisper model weights (MIT), and Qwen2.5 via Ollama (Apache 2.0, downloaded separately by the user).
+
 ## Acknowledgements
 
 [WhisperKit](https://github.com/argmaxinc/WhisperKit) by Argmax · [OpenAI Whisper](https://github.com/openai/whisper) · [Ollama](https://ollama.com) · [Qwen2.5](https://github.com/QwenLM/Qwen2.5) · Inspired by [Wispr Flow](https://wisprflow.ai). LocalFlow is an independent project and is not affiliated with Wispr.
