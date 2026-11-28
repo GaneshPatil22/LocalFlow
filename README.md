@@ -27,7 +27,7 @@ LocalFlow is a free, fully local dictation app for macOS, in the spirit of Wispr
 ## Requirements
 
 - A Mac with **Apple Silicon** (M1 or later) running **macOS 15 Sequoia or later**
-- **Xcode 16+** (built and tested with Xcode 27) and **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** (`brew install xcodegen`)
+- *To build from source only:* **Xcode 16+** (built with Xcode 27) and **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** (`brew install xcodegen`). Not needed if you download the app.
 - About **1 GB of disk** for the default speech model
 - *Optional:* **[Ollama](https://ollama.com)** for AI cleanup (`brew install ollama`), plus about 2 GB for the `qwen2.5:3b` model
 
@@ -35,14 +35,28 @@ LocalFlow is a free, fully local dictation app for macOS, in the spirit of Wispr
 
 ## Install
 
+### Option A: download the app (no Xcode needed)
+
+1. Download **LocalFlow-x.y.z.dmg** from the [latest release](https://github.com/GaneshPatil22/LocalFlow/releases/latest).
+2. Open the DMG and drag **LocalFlow** into **Applications**.
+3. **First launch only:** LocalFlow is signed but not notarized by Apple (that requires a paid Apple Developer account), so macOS blocks it the first time. Either:
+   - double-click LocalFlow, click **Done** on the warning, then go to **System Settings › Privacy & Security**, scroll down and click **Open Anyway**; or
+   - run this once in Terminal:
+     ```bash
+     xattr -dr com.apple.quarantine /Applications/LocalFlow.app
+     ```
+4. Continue with **First-run setup** below.
+
+> Requires Apple Silicon (M1 or later) and macOS 15+. You can check the download against `SHA256SUMS.txt` in the release: `shasum -a 256 LocalFlow-*.dmg`.
+
+### Option B: build from source
+
 ```bash
-git clone git@github.com:GaneshPatil22/LocalFlow.git
+git clone https://github.com/GaneshPatil22/LocalFlow.git
 cd LocalFlow
 ```
 
-### 1. Set up code signing (recommended)
-
-macOS ties Accessibility permission to the app's code signature. With ad-hoc signing (the default), you'd have to re-grant permissions after **every** rebuild. Use your free or paid Apple Development certificate instead:
+**Code signing (recommended).** macOS ties Accessibility permission to the app's code signature. With ad-hoc signing (the default), you'd have to re-grant permissions after **every** rebuild. Use your free or paid Apple Development certificate instead:
 
 ```bash
 cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig
@@ -52,7 +66,7 @@ security find-identity -v -p codesigning     # find your team ID (the 10-charact
 
 `Signing.local.xcconfig` is gitignored, so your team ID never gets committed. No provisioning profile is needed.
 
-### 2. Build and install
+**Build and install:**
 
 ```bash
 make install     # Release build → /Applications/LocalFlow.app, then launches it
@@ -60,7 +74,7 @@ make install     # Release build → /Applications/LocalFlow.app, then launches 
 
 A waveform icon appears in the menu bar, and the **Setup Guide** opens.
 
-### 3. First-run setup (about 2 minutes)
+### First-run setup (about 2 minutes)
 
 The Setup Guide walks you through each step, with a ✅ when it's done:
 
@@ -230,6 +244,7 @@ LocalFlow/
 | `make build` | Generate the project + Debug build into `build/` |
 | `make run` | Debug build and launch |
 | `make install` | Release build → `/Applications` and launch |
+| `make dist` | Release DMG + ZIP + checksums in `dist/` (for GitHub Releases) |
 | `make reset-permissions` | Reset LocalFlow's TCC grants |
 | `make logs` | Stream the app's logs |
 | `make uninstall` | Remove the app (models and history stay in Application Support) |

@@ -1,7 +1,7 @@
 APP := build/Build/Products/Debug/LocalFlow.app
 BUNDLE_ID := com.ganeshpatil.LocalFlow
 
-.PHONY: generate build test test-live run install uninstall clean reset-permissions logs
+.PHONY: generate build test test-live run install uninstall dist clean reset-permissions logs
 
 generate:
 	xcodegen generate
@@ -28,6 +28,10 @@ install: generate
 	ditto build/Build/Products/Release/LocalFlow.app /Applications/LocalFlow.app
 	open /Applications/LocalFlow.app
 
+# DMG + ZIP for GitHub Releases, in dist/.
+dist:
+	./scripts/make-dist.sh
+
 uninstall:
 	-pkill -x LocalFlow
 	rm -rf /Applications/LocalFlow.app
@@ -43,4 +47,4 @@ logs:
 	log stream --style compact --predicate 'process == "LocalFlow"'
 
 clean:
-	rm -rf build LocalFlow.xcodeproj Packages/DictationCore/.build
+	rm -rf build dist LocalFlow.xcodeproj Packages/DictationCore/.build
