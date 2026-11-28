@@ -1,0 +1,252 @@
+# LocalFlow
+
+**Hold a key, speak, release: your words appear wherever the cursor is.**
+LocalFlow is a free, fully local dictation app for macOS, in the spirit of Wispr Flow. Speech recognition runs on your Mac with [WhisperKit](https://github.com/argmaxinc/WhisperKit) (OpenAI Whisper on Apple's Neural Engine). An optional cleanup pass runs through a local [Ollama](https://ollama.com) model. There is no account, no subscription and no cloud.
+
+> Native Swift 6 / SwiftUI menu-bar app · Apple Silicon · macOS 15+
+
+---
+
+## What you get
+
+| | |
+|---|---|
+| 🎙️ **Hold-to-talk anywhere** | Hold **Right Option** (or **Fn/🌐**), speak, release. The text is pasted into whatever app has focus: Slack, Notes, Xcode, a browser, the terminal… |
+| 🔒 **100% on-device** | Audio never leaves your Mac. The only network access is the one-time model download (plus your local Ollama, if you enable it). |
+| ⚡ **Fast** | The model stays loaded in memory, and a short sentence is typically ready in well under a second on M-series chips. |
+| 📋 **Clipboard-safe** | Your clipboard is saved before pasting and restored right after. Clipboard managers ignore the temporary entry. |
+| 📖 **Custom vocabulary** | Teach it your words (SwiftUI, Xcode, CoreLearnly, Swift Pune, Kubernetes…). It fixes spacing and casing automatically: "core learnly" → **CoreLearnly**. |
+| ✨ **AI cleanup (optional)** | A small local LLM removes "um/uh/you know" and fixes punctuation and casing. If Ollama isn't running, the raw transcript is pasted instead. |
+| 🌏 **English, Hindi, Hinglish** | English by default. Hindi in Devanagari, or Hinglish in Roman script (experimental). |
+| 🕘 **History** | Your last 20 transcripts, stored only on your Mac. Paste one again from the menu if a paste went to the wrong place. |
+| 🧭 **Guided setup** | A first-run guide checks Microphone, Accessibility and hotkey access, and tells you exactly what to fix. |
+| 🚀 **Launch at login**, sound cues, live mic level meter, Esc to cancel, microphone picker, multiple model sizes | |
+
+---
+
+## Requirements
+
+- A Mac with **Apple Silicon** (M1 or later) running **macOS 15 Sequoia or later**
+- **Xcode 16+** (built and tested with Xcode 27) and **[XcodeGen](https://github.com/yonaskolb/XcodeGen)** (`brew install xcodegen`)
+- About **1 GB of disk** for the default speech model
+- *Optional:* **[Ollama](https://ollama.com)** for AI cleanup (`brew install ollama`), plus about 2 GB for the `qwen2.5:3b` model
+
+---
+
+## Install
+
+```bash
+git clone git@github.com:GaneshPatil22/LocalFlow.git
+cd LocalFlow
+```
+
+### 1. Set up code signing (recommended)
+
+macOS ties Accessibility permission to the app's code signature. With ad-hoc signing (the default), you'd have to re-grant permissions after **every** rebuild. Use your free or paid Apple Development certificate instead:
+
+```bash
+cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig
+security find-identity -v -p codesigning     # find your team ID (the 10-character code)
+# then edit Config/Signing.local.xcconfig and set DEVELOPMENT_TEAM = <your team ID>
+```
+
+`Signing.local.xcconfig` is gitignored, so your team ID never gets committed. No provisioning profile is needed.
+
+### 2. Build and install
+
+```bash
+make install     # Release build → /Applications/LocalFlow.app, then launches it
+```
+
+A waveform icon appears in the menu bar, and the **Setup Guide** opens.
+
+### 3. First-run setup (about 2 minutes)
+
+The Setup Guide walks you through each step, with a ✅ when it's done:
+
+1. **Microphone:** click *Allow*.
+2. **Accessibility:** click *Open Settings* and switch **LocalFlow** on. This lets it paste with ⌘V, and on current macOS it also covers the global hotkey.
+3. **Hotkey listening:** turns ✅ automatically. If it says it needs a relaunch, click *Relaunch*.
+4. **Speech model:** downloads once (~626 MB). The **first load compiles the model for your chip and can take a few minutes.** After that, launches take seconds and work offline.
+5. **Try it:** click in the box, hold **Right Option**, say something, release.
+
+Then turn on **Settings › General › Launch LocalFlow at login** so it's always there.
+
+---
+
+## Using it
+
+| Action | How |
+|---|---|
+| Dictate | **Hold** the hotkey → speak → **release**. The text is pasted at the cursor. |
+| Cancel while recording | Press **Esc**, or any other key while holding the hotkey |
+| Cancel while transcribing | Press **Esc** |
+| Use ⌥ shortcuts normally | Right Option + another key cancels dictation and behaves as a normal shortcut |
+| Re-paste a recent transcript | Menu bar › **Paste Recent Transcript** |
+| Switch language / AI cleanup quickly | Menu bar › **Language** / **AI Cleanup** |
+| Settings | Menu bar › **Settings…** (⌘,) |
+
+**The floating pill** at the bottom of the screen shows **Listening** with a live level meter while you hold the key, then **Transcribing**. If something goes wrong (for example a missing permission), the reason is shown there.
+
+**Password fields:** LocalFlow refuses to paste into secure text fields. The transcript stays on your clipboard instead.
+
+---
+
+## Settings
+
+**General.** Hotkey (Right Option or Fn/🌐), language, microphone, sound cues, trailing space, launch at login, permission status.
+
+**Model.** Choose and download Whisper models:
+
+| Model | Size | Languages | Notes |
+|---|---|---|---|
+| **Large v3 Turbo** *(default)* | 626 MB | Multilingual | Best accuracy; needed for Hindi/Hinglish |
+| Distil Large v3 | 594 MB | English | Faster, close to Large accuracy |
+| Small | ≈480 MB | Multilingual | Faster, less accurate |
+| Small (English) | ≈480 MB | English | Faster, less accurate |
+| Base (English) | ≈150 MB | English | Fastest, least accurate |
+
+**Vocabulary.** Add your terms. Spacing and casing variants are fixed automatically (`swift ui`, `Swift-UI`, `swiftui` → `SwiftUI`). Add **aliases** for other mis-hearings (for example `core learning app` → `CoreLearnly`). Terms can also be hinted to Whisper as a glossary prompt. The *Try it* box shows the result live.
+
+**AI Cleanup.** Toggle, model, endpoint, timeout, a connection check, and a *Run Cleanup* box to test with sample text.
+
+**History.** The last 20 transcripts with date, duration and whether AI cleaned them. You can show the raw Whisper output, copy, delete, or clear all.
+
+---
+
+## AI cleanup with Ollama (optional)
+
+```bash
+brew install ollama          # or download the app from ollama.com
+ollama serve                 # skip if the Ollama app is running
+ollama pull qwen2.5:3b       # small, fast, good at this task (~2 GB)
+```
+
+Then turn on **Settings › AI Cleanup** (or the menu toggle) and click **Check Connection**.
+
+- **Latency:** about 150–300 ms per sentence on an M2 Max once the model is warm. LocalFlow warms it up when you enable cleanup and asks Ollama to keep it loaded for 30 minutes.
+- **What it changes:** it removes fillers (um, uh, "you know"…), fixes punctuation, casing and sentence breaks, and keeps your vocabulary spelled right.
+- **What it won't do:** rephrase, summarize, translate, or *answer* what you dictated. Dictating "what is the capital of France" pastes the question, not "Paris". The prompt is tuned against `qwen2.5:3b` with examples, and a guard rejects output that changes the length too much.
+- **Fallback:** if Ollama is off, slow (past the timeout, 3 s by default), returns an error or misbehaves, the **raw transcript is pasted**. Dictation never breaks because of cleanup.
+
+Any Ollama chat model works (`llama3.2:3b`, `gemma3:4b`, …). Larger models are slower; 3–4B is the sweet spot.
+
+---
+
+## Hindi and Hinglish
+
+- **Hindi (देवनागरी):** Whisper transcribes Hindi in Devanagari script.
+- **Hinglish (Roman script, experimental):** Whisper transcribes in Hindi, and LocalFlow transliterates to Latin script ("कल मीटिंग है" → "kal meeting hai"-style text). The raw transliteration is academic-style. **Turn on AI Cleanup** for more natural Hinglish spelling.
+- **Auto-detect:** Whisper picks the language per utterance.
+
+These modes need a **multilingual** model (the default Large v3 Turbo is). English-only models show a warning.
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    K["Hotkey held<br/>(CGEventTap, listen-only)"] --> R["Record<br/>AVAudioEngine → 16 kHz mono"]
+    R -->|release| G{"Silence /<br/>too short?"}
+    G -->|yes| X["Discard"]
+    G -->|no| W["Whisper on-device<br/>WhisperKit + Core ML"]
+    W --> P["Filter hallucinations<br/>(“Thanks for watching”, [BLANK_AUDIO])"]
+    P --> H["Hinglish?<br/>Devanagari → Latin"]
+    H --> V["Vocabulary fixes<br/>core learnly → CoreLearnly"]
+    V --> C{"AI cleanup on?"}
+    C -->|yes| O["Ollama (localhost)<br/>timeout + guard"]
+    O -->|ok| V2["Vocabulary again"]
+    O -->|fail| I
+    C -->|no| I
+    V2 --> I["Paste<br/>save clipboard → ⌘V → restore"]
+    I --> Hist["History (last 20)"]
+```
+
+1. **Hotkey.** A listen-only `CGEventTap` watches modifier changes for Right Option or Fn. It never blocks or delays your typing.
+2. **Recording.** `AVAudioEngine` captures from your mic, and an `AVAudioConverter` resamples to 16 kHz mono (what Whisper expects). The mic only runs while you hold the key, so the orange mic indicator only appears while dictating.
+3. **Transcription.** WhisperKit runs Whisper Large v3 Turbo through Core ML on the Neural Engine and GPU. The model is loaded and warmed up at launch and stays in memory.
+4. **Refinement.** Whisper's known hallucinations are filtered out, Hindi is optionally transliterated, your vocabulary is applied, and an optional Ollama cleanup runs with a hard timeout and fallback.
+5. **Insertion.** The clipboard is snapshotted (every item and type), the text is written and marked transient, ⌘V is simulated via `CGEvent`, and after 250 ms the original clipboard is restored, unless you copied something in the meantime.
+
+For module boundaries, the threading model and design decisions, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+
+---
+
+## Privacy
+
+- **Audio** is processed in memory and never written to disk or sent anywhere.
+- **Network access:**
+  1. A one-time model download from Hugging Face (`argmaxinc/whisperkit-coreml`) when you first use a model.
+  2. Your **local** Ollama at `127.0.0.1:11434`, only if AI cleanup is enabled.
+
+  Nothing else: no analytics, no telemetry, no update checks.
+- **Stored on your Mac** in `~/Library/Application Support/LocalFlow/`:
+  - `Models/`: the speech models.
+  - `history.json`: your last 20 transcripts (clear it any time in Settings › History).
+- **Settings** live in `UserDefaults` (`com.ganeshpatil.LocalFlow`).
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| **Nothing happens when I hold the key** | Open the **Setup Guide** (menu bar). Accessibility must be ✅. If it says *relaunch*, click **Relaunch**. |
+| **LocalFlow isn't listed under Input Monitoring** | Expected. With Accessibility granted, macOS allows the listen-only hotkey without Input Monitoring. If a list is missing LocalFlow, click **+** and choose `/Applications/LocalFlow.app`. |
+| **Permissions say granted but nothing works** (common after rebuilding) | `make reset-permissions`, then grant again in the Setup Guide. Configure signing (Install › step 1) to stop it happening. |
+| **Hotkey stops working after unlocking the Mac** | macOS sometimes leaves *Secure Keyboard Entry* stuck on in `loginwindow`. Lock and unlock once (⌃⌘Q). |
+| **"Password field" error in a normal text field** | Click into the field again and retry. LocalFlow only refuses when the focused element reports itself as a secure text field. |
+| **Fn/🌐 opens the emoji picker** | System Settings › Keyboard › "Press 🌐 key to" › **Do Nothing**. |
+| **Model stuck on "loading"** | The first load compiles the model for your chip, which takes a few minutes. Later launches are quick. If it fails, use **Retry** in the menu or Settings › Model. |
+| **AI cleanup does nothing** | Settings › AI Cleanup › **Check Connection**. Start Ollama (`ollama serve`) and `ollama pull qwen2.5:3b`. |
+| **Wrong words for names and jargon** | Add them in **Settings › Vocabulary**, with aliases for the specific mis-hearings. |
+| **Pasted with wrong characters on a non-QWERTY layout** | ⌘V is sent as the ANSI "V" key code; layouts like Dvorak may need a code change (see `PasteInserter.swift`). |
+
+Live logs: `make logs`
+
+---
+
+## Development
+
+```text
+LocalFlow/
+├── project.yml                  # XcodeGen spec: the source of truth (the .xcodeproj is generated and gitignored)
+├── Config/Signing.xcconfig      # ad-hoc by default; your team goes in Signing.local.xcconfig
+├── App/                         # macOS app: system adapters + SwiftUI
+│   ├── AppModel.swift           # composition root, settings → services
+│   ├── System/                  # hotkey tap, audio, paste, permissions, devices, login item
+│   ├── Transcription/           # WhisperKit actor, model download/load
+│   └── UI/                      # menu, settings, onboarding, floating indicator
+└── Packages/DictationCore/      # pure Swift logic, no AppKit/AVFoundation/WhisperKit
+    ├── Sources/DictationCore/   # state machine, pipeline, vocabulary, Ollama client, history…
+    └── Tests/                   # Swift Testing
+```
+
+| Command | What it does |
+|---|---|
+| `make test` | Unit tests for `DictationCore` (fast, no Xcode project needed) |
+| `make test-live` | Also runs the live Ollama integration test |
+| `make build` | Generate the project + Debug build into `build/` |
+| `make run` | Debug build and launch |
+| `make install` | Release build → `/Applications` and launch |
+| `make reset-permissions` | Reset LocalFlow's TCC grants |
+| `make logs` | Stream the app's logs |
+| `make uninstall` | Remove the app (models and history stay in Application Support) |
+
+Open in Xcode with `xcodegen generate && open LocalFlow.xcodeproj`.
+
+All business logic lives in `DictationCore` behind protocols (`AudioRecording`, `Transcribing`, `TextInserting`, `PasteboardProtocol`, `TranscriptCleaning`, `HTTPDataLoading`), so it is covered by fast unit tests with fakes. Conventions for contributors and AI agents are in [CLAUDE.md](CLAUDE.md).
+
+---
+
+## Ideas for later
+
+- Streaming transcription while you speak (lower latency for long dictation)
+- Per-app behaviour (e.g. no AI cleanup in the terminal)
+- Voice commands ("new line", "delete that")
+- Layout-aware ⌘V for non-QWERTY keyboards
+
+## Acknowledgements
+
+[WhisperKit](https://github.com/argmaxinc/WhisperKit) by Argmax · [OpenAI Whisper](https://github.com/openai/whisper) · [Ollama](https://ollama.com) · [Qwen2.5](https://github.com/QwenLM/Qwen2.5) · Inspired by [Wispr Flow](https://wisprflow.ai). LocalFlow is an independent project and is not affiliated with Wispr.

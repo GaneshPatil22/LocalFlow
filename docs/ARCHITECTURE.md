@@ -1,0 +1,173 @@
+# LocalFlow architecture
+
+This document explains how LocalFlow is put together and why. For usage, see the [README](../README.md).
+
+## Module boundaries
+
+```mermaid
+flowchart TB
+    subgraph App["App target (AppKit / SwiftUI / AVFoundation / CoreGraphics)"]
+        AM[AppModel<br/>composition root]
+        HK[HotkeyMonitor<br/>CGEventTap]
+        AR[AudioRecorder<br/>AVAudioEngine]
+        PI[SystemPasteboard +<br/>KeyboardPaster]
+        WK[WhisperKitTranscriber<br/>actor]
+        MM[ModelManager]
+        UI[MenuView · SettingsView ·<br/>OnboardingView · Indicator]
+    end
+    subgraph Core["DictationCore package (pure Swift, unit-tested)"]
+        DC[DictationController]
+        SM[HotkeyStateMachine +<br/>HotkeyDecoder]
+        TR[TranscriptRefiner]
+        VO[CustomVocabulary]
+        OC[OllamaCleaner]
+        CI[ClipboardInserter]
+        HI[TranscriptHistory +<br/>HistoryStore]
+        ST[AppSettings +<br/>SettingsStore]
+    end
+    AM --> DC
+    HK -- HotkeyEvent --> DC
+    DC --> SM
+    DC -- AudioRecording --> AR
+    DC -- Transcribing --> WK
+    DC --> TR
+    TR --> VO
+    TR -- TranscriptCleaning --> OC
+    DC -- TextInserting --> CI
+    CI -- PasteboardProtocol --> PI
+    MM --> WK
+    AM --> HI
+    AM --> ST
+    UI --> AM
+```
+
+**Rule:** `DictationCore` never imports AppKit, AVFoundation, CoreGraphics or WhisperKit. Everything that touches the OS sits behind a protocol, and `App/` provides thin adapters. That keeps nearly all the logic testable in milliseconds with `swift test`, without building the app or granting permissions.
+
+## A dictation, step by step
+
+```mermaid
+sequenceDiagram
+    participant Tap as HotkeyMonitor (main run loop)
+    participant DC as DictationController (@MainActor)
+    participant Rec as AudioRecorder
+    participant Audio as Audio thread
+    participant W as WhisperKitTranscriber (actor)
+    participant R as TranscriptRefiner
+    participant O as Ollama (localhost)
+    participant Ins as ClipboardInserter
+
+    Tap->>DC: triggerDown
+    DC->>Rec: start()
+    loop while held
+        Audio->>Audio: convert → 16 kHz mono, append to SampleBuffer, update level meter
+    end
+    Tap->>DC: triggerUp (≥ 250 ms later)
+    DC->>Rec: stop() → [Float]
+    DC->>DC: RMS / length gate
+    DC->>W: transcribe(samples)
+    W-->>DC: raw text
+    DC->>R: refine(raw)
+    R->>O: /api/chat (optional, timeout)
+    O-->>R: cleaned text or failure → fallback
+    R-->>DC: RefinedTranscript
+    DC->>DC: onTranscript → history
+    DC->>Ins: insert(text)
+    Ins->>Ins: snapshot clipboard → write → ⌘V → wait 250 ms → restore if unchanged
+```
+
+## Concurrency model (Swift 6, complete checking)
+
+| Context | What runs there |
+|---|---|
+| **Main actor** | `AppModel`, `DictationController`, UI, `HotkeyMonitor` (the tap's run-loop source is on the main run loop), `AudioRecorder` control, `ClipboardInserter` |
+| **Realtime audio thread** | `TapProcessor` only: resample, append to `SampleBuffer` (a `Mutex`), update `AudioLevelMeter` (a `Mutex`). No allocation-heavy work, no actor hops. |
+| **`WhisperKitTranscriber` actor** | Owns the non-Sendable `WhisperKit` instance; serializes loads and inference |
+| **Cooperative pool** | Ollama HTTP calls (`URLSession`), the timeout race in `withTimeout` |
+
+A gotcha worth knowing: a closure *created* in a `@MainActor` context inherits main-actor isolation, and Swift 6 inserts a runtime check that crashes when the audio thread calls it. The tap block is therefore built inside the nonisolated `TapProcessor` type.
+
+Cancellation: Esc while transcribing bumps a `generation` counter and cancels the task. A stale task can finish (WhisperKit may not stop instantly), but it checks its generation before touching state, so it never pastes and never clobbers a newer dictation.
+
+## Key decisions and trade-offs
+
+### WhisperKit over whisper.cpp
+WhisperKit is Swift-native (SPM), async, and runs Core ML on the Neural Engine, so there is no C bridging or manual threading. whisper.cpp with Metal is comparably fast and has a wider model zoo, but the integration cost isn't worth it here. The cost of WhisperKit: the **first load of a model is slow** (Core ML specializes it for the chip, which takes minutes). Later loads take seconds, and the model stays resident after loading.
+
+### Listen-only CGEventTap for a modifier-only hotkey
+Carbon `RegisterEventHotKey` can't register a bare modifier like Right Option. An event tap watching `flagsChanged` can. Listen-only means LocalFlow never delays or swallows keystrokes. The trade-off is that it can't suppress the Fn key's system action, hence the "Press 🌐 key to: Do Nothing" tip. Right Option is detected via the device-dependent flag bit (`NX_DEVICERALTKEYMASK`), so Left Option keeps working normally. Any other key pressed while the trigger is held cancels dictation, so ⌥-shortcuts still work.
+
+On current macOS, **Accessibility** also permits a listen-only keyboard tap, so the app often never appears under Input Monitoring. LocalFlow treats "the tap was created" as the ground truth, not `CGPreflightListenEventAccess()`.
+
+### Paste via clipboard + ⌘V (not Accessibility text insertion)
+Setting `AXValue` or `AXSelectedText` works in some apps and silently fails in Electron, browsers and terminals. Clipboard plus ⌘V works nearly everywhere. Its costs are mitigated as follows:
+- **Clipboard clobbering:** a full multi-item, multi-type snapshot is restored after 250 ms, *only* if `changeCount` is still LocalFlow's (so text you copied in the meantime is never overwritten).
+- **Clipboard managers:** the temporary item is marked `org.nspasteboard.TransientType` / `AutoGeneratedType`.
+- **Failed paste:** the transcript stays on the clipboard and in history.
+
+### Secure input detection
+`IsSecureEventInputEnabled()` is system-wide, and `loginwindow` often leaves it stuck on after unlock, which blocked pasting everywhere in early testing. LocalFlow instead asks Accessibility whether the **focused element** is an `AXSecureTextField`.
+
+### Two-layer vocabulary
+1. **Glossary prompt** (`promptTokens`) nudges Whisper toward your spellings. It is kept under about 300 characters, because long prompts can derail decoding, and it can be toggled off.
+2. **Deterministic replacement** handles what Whisper still gets wrong. Each term is split into parts (spaces, hyphens, camelCase and acronym boundaries), and a case-insensitive, word-boundary regex lets any separator match. `CoreLearnly` therefore matches "core learnly", "Core-Learnly" and "corelearnly". Aliases cover mis-hearings that aren't spacing variants. It runs again after the LLM, because small models sometimes "correct" CamelCase.
+
+### LLM cleanup that can't hurt you
+Small local models are fast (`qwen2.5:3b` takes about 150–300 ms warm) but eager to *answer*. Defences:
+- The prompt frames the model as a transcript cleaner, wraps input in `<transcript>` tags, and includes few-shot examples (including a question and a Hinglish line) that show the expected behaviour.
+- `temperature: 0`, `num_predict` bounded by the input length, and `keep_alive: 30m`.
+- A **hard timeout** via a task-group race.
+- A **plausibility guard**: output whose length is under 0.4× or over 1.6× the input is rejected (catches "Paris" for "what is the capital of France").
+- Sanitizing strips `<think>` blocks, echoed tags, quotes and "Here is the cleaned text:" preambles.
+- Any failure falls back to the raw (vocabulary-fixed) transcript.
+
+### Hallucination filtering
+Whisper invents text on silence ("Thanks for watching!", "[BLANK_AUDIO]", "you"). Layers of defence:
+1. An RMS energy gate means silent clips are never sent.
+2. Clips shorter than 0.25 s and holds shorter than 0.25 s are discarded.
+3. A small blocklist of exact-match phrases. "Thank you." is intentionally *not* blocked.
+
+### Hinglish
+Whisper with `language: "hi"` writes Devanagari. Hinglish mode transliterates with ICU (`StringTransform.toLatin`, then `.stripDiacritics`). That is deterministic and offline, but academic-style, and the optional LLM pass smooths it.
+
+### Windows in a menu-bar-only app
+SwiftUI `Window` and `Settings` scenes are unreliable to open and focus from an `LSUIElement` app, so `WindowManager` owns plain `NSWindow`s. They are **fixed-size**: letting `NSHostingController` size the window from content with wrapping text caused an AppKit "Update Constraints in Window pass" crash loop.
+
+### Signing and permissions
+TCC grants are keyed to the code signature. `Config/Signing.xcconfig` defaults to ad-hoc signing so anyone can build. A gitignored `Signing.local.xcconfig` supplies a personal Apple Development team, which keeps grants stable across rebuilds. No provisioning profile is needed, because the app uses only `com.apple.security.device.audio-input` and is not sandboxed. Event taps and synthetic key events are incompatible with the App Sandbox.
+
+## Testing strategy
+
+- **`make test`** runs the `DictationCore` unit tests (Swift Testing) with fakes for every protocol:
+  - the state machine and key decoding
+  - the full controller flow (happy path, silence, errors, cancellation, readiness)
+  - clipboard save and restore
+  - vocabulary rewriting and camelCase splitting
+  - the Ollama client (request shape, timeout, bad status, answer rejection, sanitizing)
+  - the refiner's fallbacks, transliteration, history persistence, settings decoding and the level meter
+- **`make test-live`** adds an opt-in integration test against a real local Ollama.
+- The app layer is intentionally thin. Verify it manually with the Setup Guide's *Try it* box, Settings › Vocabulary › *Try it*, and Settings › AI Cleanup › *Run Cleanup*.
+
+## File map
+
+| File | Responsibility |
+|---|---|
+| `App/AppModel.swift` | Composition root; applies settings to services; history; windows; menu presentation |
+| `App/System/HotkeyMonitor.swift` | Listen-only CGEventTap → `HotkeyDecoder` → `HotkeyEvent` |
+| `App/System/AudioRecorder.swift` | AVAudioEngine capture, device selection, 16 kHz conversion, level metering |
+| `App/System/AudioDevices.swift` | Core Audio input device listing; set the engine's input device |
+| `App/System/PasteInserter.swift` | NSPasteboard adapter; ⌘V via CGEvent; secure-field check |
+| `App/System/Permissions.swift` | Mic, Accessibility and Input Monitoring status, requests, polling |
+| `App/System/LaunchAtLogin.swift` | `SMAppService.mainApp` wrapper |
+| `App/Transcription/WhisperKitTranscriber.swift` | WhisperKit actor: load, warm-up, decode options, glossary prompt tokens |
+| `App/Transcription/ModelManager.swift` | Model catalog, download with progress, load queue, delete |
+| `App/UI/*` | Menu, Settings tabs, Setup Guide, floating indicator, window hosting |
+| `DictationCore/DictationController.swift` | Pipeline orchestration, phases, cancellation, history callback |
+| `DictationCore/HotkeyStateMachine.swift` | Hold-to-talk state machine; raw key/flag decoding |
+| `DictationCore/TranscriptRefiner.swift` | Post-process → transliterate → vocabulary → cleanup → vocabulary |
+| `DictationCore/TranscriptPostProcessor.swift` | Token/annotation stripping, hallucination filter |
+| `DictationCore/Vocabulary.swift` | Glossary prompt; deterministic term rewriting |
+| `DictationCore/OllamaCleaner.swift` | Ollama chat client, prompt, timeout, guard, sanitizing |
+| `DictationCore/ClipboardInserter.swift` | Snapshot → write → paste → conditional restore |
+| `DictationCore/TranscriptHistory.swift` | Last-20 history model and JSON store |
+| `DictationCore/SampleBuffer.swift` | Thread-safe sample accumulator, RMS, level meter |
+| `DictationCore/Settings.swift` | Settings model with tolerant decoding; `UserDefaults` store |
