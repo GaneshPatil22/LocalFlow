@@ -43,7 +43,8 @@ final class AppModel {
     private(set) var savedRecordings: Set<UUID> = []
     @ObservationIgnored private var pendingAudio: (id: UUID, samples: [Float])?
     @ObservationIgnored private var playingSound: NSSound?
-    private(set) var playingRecordingID: UUID?
+    /// The recording currently loaded for playback, and whether it's paused.
+    private(set) var playback: (id: UUID, paused: Bool)?
     @ObservationIgnored private let transcriber = WhisperKitTranscriber()
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored private let inserter = ClipboardInserter(pasteboard: SystemPasteboard(), sendPaste: KeyboardPaster.sendCommandV)
@@ -262,23 +263,43 @@ final class AppModel {
         }
     }
 
-    func playRecording(_ record: TranscriptRecord) {
-        playingSound?.stop()
-        if playingRecordingID == record.id {
-            playingSound = nil
-            playingRecordingID = nil
+    /// Play ▸ pause ▸ resume for one recording; starting another recording stops the current one.
+    func togglePlayback(_ record: TranscriptRecord) {
+        if let current = playback, current.id == record.id, let sound = playingSound {
+            if current.paused {
+                sound.resume()
+            } else {
+                sound.pause()
+            }
+            playback = (record.id, !current.paused)
             return
         }
+        stopPlayback()
         guard let sound = NSSound(contentsOf: recordingStore.url(for: record.id), byReference: true) else { return }
         sound.delegate = soundDelegate
         playingSound = sound
-        playingRecordingID = record.id
+        playback = (record.id, false)
         sound.play()
     }
 
-    @ObservationIgnored private lazy var soundDelegate = SoundFinishDelegate { [weak self] in
-        self?.playingSound = nil
-        self?.playingRecordingID = nil
+    func stopPlayback() {
+        guard let sound = playingSound else { return }
+        sound.delegate = nil // stop() reports "finished" synchronously; don't let it touch the new state
+        sound.stop()
+        playingSound = nil
+        playback = nil
+    }
+
+    /// Elapsed and total seconds of the recording being played, if it's `id`.
+    func playbackPosition(of id: UUID) -> (current: TimeInterval, duration: TimeInterval)? {
+        guard playback?.id == id, let sound = playingSound else { return nil }
+        return (sound.currentTime, sound.duration)
+    }
+
+    @ObservationIgnored private lazy var soundDelegate = SoundFinishDelegate { [weak self] sound in
+        guard let self, sound === self.playingSound else { return }
+        self.playingSound = nil
+        self.playback = nil
     }
 
     func revealRecording(_ record: TranscriptRecord) {
@@ -344,6 +365,7 @@ final class AppModel {
     func deleteHistoryRecord(_ record: TranscriptRecord) {
         history.remove(id: record.id)
         try? historyStore.save(history)
+        if playback?.id == record.id { stopPlayback() }
         recordingStore.delete(record.id)
         savedRecordings.remove(record.id)
     }
@@ -351,6 +373,7 @@ final class AppModel {
     func clearHistory() {
         history.clear()
         try? historyStore.save(history)
+        stopPlayback()
         recordingStore.clear()
         savedRecordings.removeAll()
     }
@@ -567,9 +590,10 @@ enum SoundEffects {
 
 /// NSSound delegate that reports when playback ends (NSSound holds its delegate weakly).
 private final class SoundFinishDelegate: NSObject, NSSoundDelegate {
-    private let onFinish: @MainActor () -> Void
-    init(onFinish: @escaping @MainActor () -> Void) { self.onFinish = onFinish }
+    private let onFinish: @MainActor (NSSound) -> Void
+    init(onFinish: @escaping @MainActor (NSSound) -> Void) { self.onFinish = onFinish }
     func sound(_ sound: NSSound, didFinishPlaying flag: Bool) {
-        MainActor.assumeIsolated { onFinish() }
+        nonisolated(unsafe) let sound = sound
+        MainActor.assumeIsolated { onFinish(sound) }
     }
 }

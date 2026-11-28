@@ -462,11 +462,7 @@ private struct HistoryRow: View {
                 if record.cleanedByLLM { Label("AI", systemImage: "sparkles") }
                 Spacer()
                 if model.savedRecordings.contains(record.id) {
-                    Button { model.playRecording(record) } label: {
-                        Image(systemName: model.playingRecordingID == record.id ? "stop.fill" : "play.fill")
-                    }
-                    .help("Play what you said")
-                    .contextMenu { Button("Show in Finder") { model.revealRecording(record) } }
+                    PlaybackControls(model: model, record: record)
                 }
                 if changed || record.timing != nil {
                     Button(showCompare ? "Hide Details" : "Compare") { showCompare.toggle() }
@@ -486,6 +482,40 @@ private struct HistoryRow: View {
         if let cleanup = timing.cleanupMs { parts.append("AI cleanup \(ms(cleanup))") }
         parts.append("paste \(ms(timing.pasteMs))")
         return parts.joined(separator: " · ") + String(format: " · audio %.1f s", timing.audioSeconds)
+    }
+}
+
+/// ▶︎/⏸ toggle, ⏹ and elapsed/total time for one saved recording.
+private struct PlaybackControls: View {
+    let model: AppModel
+    let record: TranscriptRecord
+
+    var body: some View {
+        let state = model.playback?.id == record.id ? model.playback : nil
+        HStack(spacing: 6) {
+            Button { model.togglePlayback(record) } label: {
+                Image(systemName: state.map { $0.paused ? "play.fill" : "pause.fill" } ?? "play.fill")
+                    .frame(width: 12)
+            }
+            .help(state == nil ? "Play what you said" : (state!.paused ? "Resume" : "Pause"))
+            .contextMenu { Button("Show in Finder") { model.revealRecording(record) } }
+
+            if state != nil {
+                Button { model.stopPlayback() } label: { Image(systemName: "stop.fill") }
+                    .help("Stop")
+                TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                    if let position = model.playbackPosition(of: record.id) {
+                        Text("\(clock(position.current)) / \(clock(position.duration))")
+                            .monospacedDigit()
+                    }
+                }
+            }
+        }
+    }
+
+    private func clock(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded(.down))
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 
