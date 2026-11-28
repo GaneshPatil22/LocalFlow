@@ -6,6 +6,10 @@ struct MenuView: View {
     let model: AppModel
 
     var body: some View {
+        if let version = model.updates.availableVersion {
+            Button("⬆︎ Update Available: LocalFlow \(version)…") { model.updates.checkForUpdates() }
+            Divider()
+        }
         Text(model.statusLine)
 
         if case let .failed(message) = model.dictation.phase {
@@ -52,6 +56,8 @@ struct MenuView: View {
         Button("Settings…") { model.showSettings() }
             .keyboardShortcut(",")
         Button("Setup Guide…") { model.showOnboarding() }
+        Button("Check for Updates…") { model.updates.checkForUpdates() }
+            .disabled(!model.updates.canCheckForUpdates)
         Button("Quit LocalFlow") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }

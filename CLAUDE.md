@@ -10,6 +10,7 @@ A fully local, Wispr Flow–style dictation app for macOS (Apple Silicon). The u
 - `make install`: Release build into `/Applications/LocalFlow.app`, then launch. This is the build the user runs day to day.
 - `make reset-permissions`: resets LocalFlow's TCC grants. Use it when permissions show as granted but the hotkey or paste doesn't work.
 - `make logs`: streams the app's unified logs.
+- `make release`: publishes a GitHub release that installed apps receive as an update. Follow `docs/RELEASING.md`: bump **both** `CFBundleShortVersionString` and `CFBundleVersion` (an integer that must increase), and write `release-notes/<version>.md`.
 - `open /Applications/LocalFlow.app --args --show-settings` opens the Settings window on launch, which is handy for checking UI changes.
 
 ## Project layout
@@ -44,6 +45,9 @@ A fully local, Wispr Flow–style dictation app for macOS (Apple Silicon). The u
 - Fn/Globe as the hotkey requires System Settings › Keyboard › "Press 🌐 key to" › Do Nothing.
 - On first load, CoreML specializes the model for the chip, which takes minutes. Models and the tokenizer live under `~/Library/Application Support/LocalFlow/Models`. The resolved folder per variant is cached in UserDefaults (`modelFolder.<variant>`).
 - ⌘V uses the ANSI `V` key code, so non-QWERTY layouts would need a layout-aware lookup.
+
+- **Updates (Sparkle).** The feed is `releases/latest/download/appcast.xml`. Updates must be EdDSA-signed with the private key in the maintainer's Keychain (account `LocalFlow`, never committed) **and** code-signed by the same team, or Sparkle rejects them. Never change `SUPublicEDKey` or the signing team casually: doing so cuts existing installs off from updates.
+- `UpdateController` uses Sparkle's gentle reminders (notification plus a menu item) because LocalFlow is a menu-bar app. `LocalFlowUpdateFeedURL` in UserDefaults overrides the feed for local testing only.
 
 ## Git
 - This repo uses the personal GitHub identity (local `user.name`/`user.email`), with the remote `git@github.com-personal:GaneshPatil22/LocalFlow.git`, which uses an SSH host alias. Don't change these.

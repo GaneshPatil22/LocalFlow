@@ -23,6 +23,7 @@ final class AppModel {
     private(set) var systemStateRevision = 0
 
     let permissions = PermissionsMonitor()
+    let updates = UpdateController()
     let modelManager: ModelManager
     let dictation: DictationController
 
@@ -57,6 +58,7 @@ final class AppModel {
         }
         hotkeyMonitor.onEvent = { [dictation] event in dictation.handle(event) }
 
+        updates.start()
         permissions.startPolling { [weak self] in self?.startHotkeyIfPossible() }
         startHotkeyIfPossible()
         apply(previous: nil)

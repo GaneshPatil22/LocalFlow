@@ -16,6 +16,9 @@ packages:
   WhisperKit:
     url: https://github.com/argmaxinc/WhisperKit
     exactVersion: 1.1.1
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
   DictationCore:
     path: Packages/DictationCore
 
@@ -35,19 +38,26 @@ targets:
     dependencies:
       - package: WhisperKit
         product: WhisperKit
+      - package: Sparkle
+        product: Sparkle
       - package: DictationCore
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: LocalFlow
-        CFBundleShortVersionString: "1.0.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.1.0"
+        CFBundleVersion: "3"
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.productivity
         NSMicrophoneUsageDescription: LocalFlow records your voice while you hold the dictation hotkey and transcribes it on-device.
         # Plain-HTTP access to the local Ollama server only (127.0.0.1 / localhost).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # In-app updates (Sparkle). The feed always resolves to the newest GitHub release's appcast.xml.
+        SUFeedURL: https://github.com/GaneshPatil22/LocalFlow/releases/latest/download/appcast.xml
+        SUPublicEDKey: "WVbAYmSEBbh2AfbJXJMNfNMkrJBvsOKmnUvSXeCRz0o="
+        SUScheduledCheckInterval: 86400
+        SUVerifyUpdateBeforeExtraction: true
     entitlements:
       path: App/LocalFlow.entitlements
       properties:

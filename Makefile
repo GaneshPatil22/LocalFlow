@@ -1,7 +1,7 @@
 APP := build/Build/Products/Debug/LocalFlow.app
 BUNDLE_ID := com.ganeshpatil.LocalFlow
 
-.PHONY: generate build test test-live run install uninstall dist clean reset-permissions logs
+.PHONY: generate build test test-live run install uninstall dist release clean reset-permissions logs
 
 generate:
 	xcodegen generate
@@ -31,6 +31,10 @@ install: generate
 # DMG + ZIP for GitHub Releases, in dist/.
 dist:
 	./scripts/make-dist.sh
+
+# Build, sign, tag and publish to GitHub Releases (see docs/RELEASING.md).
+release:
+	./scripts/release.sh
 
 uninstall:
 	-pkill -x LocalFlow

@@ -132,6 +132,9 @@ Whisper with `language: "hi"` writes Devanagari. Hinglish mode transliterates wi
 ### Windows in a menu-bar-only app
 SwiftUI `Window` and `Settings` scenes are unreliable to open and focus from an `LSUIElement` app, so `WindowManager` owns plain `NSWindow`s. They are **fixed-size**: letting `NSHostingController` size the window from content with wrapping text caused an AppKit "Update Constraints in Window pass" crash loop.
 
+### Updates via Sparkle and GitHub Releases
+Sparkle is the standard updater for Mac apps outside the App Store. The feed URL points at GitHub's `releases/latest/download/appcast.xml` redirect, so the newest release *is* the feed, with no server or Pages site to maintain. Each update ZIP is EdDSA-signed (private key in the maintainer's Keychain), and Sparkle verifies the signature **before extracting** (`SUVerifyUpdateBeforeExtraction`). It also requires the new app to be code-signed by the same team. Sparkle clears the quarantine flag on verified updates, so only the first install needs Gatekeeper's "Open Anyway". Because LocalFlow is a menu-bar app, scheduled updates use gentle reminders (a notification plus an "Update Available" menu item) instead of a window popping up mid-work. See [RELEASING.md](RELEASING.md).
+
 ### Signing and permissions
 TCC grants are keyed to the code signature. `Config/Signing.xcconfig` defaults to ad-hoc signing so anyone can build. A gitignored `Signing.local.xcconfig` supplies a personal Apple Development team, which keeps grants stable across rebuilds. No provisioning profile is needed, because the app uses only `com.apple.security.device.audio-input` and is not sandboxed. Event taps and synthetic key events are incompatible with the App Sandbox.
 
@@ -158,6 +161,8 @@ TCC grants are keyed to the code signature. `Config/Signing.xcconfig` defaults t
 | `App/System/PasteInserter.swift` | NSPasteboard adapter; ⌘V via CGEvent; secure-field check |
 | `App/System/Permissions.swift` | Mic, Accessibility and Input Monitoring status, requests, polling |
 | `App/System/LaunchAtLogin.swift` | `SMAppService.mainApp` wrapper |
+| `App/System/UpdateController.swift` | Sparkle updater, gentle reminders (notification + menu item), feed override for testing |
+| `scripts/make-dist.sh`, `make-appcast.py`, `release.sh` | Packaging, signed appcast generation, one-command GitHub release |
 | `App/Transcription/WhisperKitTranscriber.swift` | WhisperKit actor: load, warm-up, decode options, glossary prompt tokens |
 | `App/Transcription/ModelManager.swift` | Model catalog, download with progress, load queue, delete |
 | `App/UI/*` | Menu, Settings tabs, Setup Guide, floating indicator, window hosting |

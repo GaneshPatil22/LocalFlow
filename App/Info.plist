@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.1</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSUIElement</key>
@@ -31,5 +31,13 @@
 	</dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>LocalFlow records your voice while you hold the dictation hotkey and transcribes it on-device.</string>
+	<key>SUFeedURL</key>
+	<string>https://github.com/GaneshPatil22/LocalFlow/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>WVbAYmSEBbh2AfbJXJMNfNMkrJBvsOKmnUvSXeCRz0o=</string>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 </dict>
 </plist>

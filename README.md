@@ -19,6 +19,7 @@ LocalFlow is a free, fully local dictation app for macOS, in the spirit of Wispr
 | ✨ **AI cleanup (optional)** | A small local LLM removes "um/uh/you know" and fixes punctuation and casing. If Ollama isn't running, the raw transcript is pasted instead. |
 | 🌏 **English, Hindi, Hinglish** | English by default. Hindi in Devanagari, or Hinglish in Roman script (experimental). |
 | 🕘 **History** | Your last 20 transcripts, stored only on your Mac. Paste one again from the menu if a paste went to the wrong place. |
+| 🔄 **In-app updates** | New versions are announced with a notification, and one click installs them. Updates are verified with LocalFlow's signing key. |
 | 🧭 **Guided setup** | A first-run guide checks Microphone, Accessibility and hotkey access, and tells you exactly what to fix. |
 | 🚀 **Launch at login**, sound cues, live mic level meter, Esc to cancel, microphone picker, multiple model sizes | |
 
@@ -99,6 +100,7 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 | Re-paste a recent transcript | Menu bar › **Paste Recent Transcript** |
 | Switch language / AI cleanup quickly | Menu bar › **Language** / **AI Cleanup** |
 | Settings | Menu bar › **Settings…** (⌘,) |
+| Update | Menu bar › **Check for Updates…** (also checked automatically once a day if you allow it) |
 
 **The floating pill** at the bottom of the screen shows **Listening** with a live level meter while you hold the key, then **Transcribing**. If something goes wrong (for example a missing permission), the reason is shown there.
 
@@ -108,7 +110,7 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 
 ## Settings
 
-**General.** Hotkey (Right Option or Fn/🌐), language, microphone, sound cues, trailing space, launch at login, permission status.
+**General.** Hotkey (Right Option or Fn/🌐), language, microphone, sound cues, trailing space, launch at login, permission status, automatic update checks and the current version.
 
 **Model.** Choose and download Whisper models:
 
@@ -193,8 +195,9 @@ For module boundaries, the threading model and design decisions, see **[docs/ARC
 - **Network access:**
   1. A one-time model download from Hugging Face (`argmaxinc/whisperkit-coreml`) when you first use a model.
   2. Your **local** Ollama at `127.0.0.1:11434`, only if AI cleanup is enabled.
+  3. **Update checks** against this repo's GitHub Releases (`appcast.xml`), about once a day, **only if you allow it** when asked, or when you click *Check for Updates…*. Sparkle's anonymous system-profile reporting is not enabled, so nothing about you or your usage is sent.
 
-  Nothing else: no analytics, no telemetry, no update checks.
+  Nothing else: no analytics, no telemetry.
 - **Stored on your Mac** in `~/Library/Application Support/LocalFlow/`:
   - `Models/`: the speech models.
   - `history.json`: your last 20 transcripts (clear it any time in Settings › History).
@@ -244,7 +247,8 @@ LocalFlow/
 | `make build` | Generate the project + Debug build into `build/` |
 | `make run` | Debug build and launch |
 | `make install` | Release build → `/Applications` and launch |
-| `make dist` | Release DMG + ZIP + checksums in `dist/` (for GitHub Releases) |
+| `make dist` | Release DMG + ZIP + `appcast.xml` + checksums in `dist/` |
+| `make release` | Build, sign, tag and publish a GitHub release; installed apps pick it up as an update ([docs/RELEASING.md](docs/RELEASING.md)) |
 | `make reset-permissions` | Reset LocalFlow's TCC grants |
 | `make logs` | Stream the app's logs |
 | `make uninstall` | Remove the app (models and history stay in Application Support) |
@@ -266,8 +270,8 @@ All business logic lives in `DictationCore` behind protocols (`AudioRecording`, 
 
 [MIT](LICENSE) © 2026 Ganesh Patil. Free to use, modify and share.
 
-Third-party components keep their own licenses: WhisperKit (MIT), OpenAI Whisper model weights (MIT), and any Ollama model you choose (for example Qwen2.5), which you download separately under its own license.
+Third-party components keep their own licenses: WhisperKit (MIT), Sparkle (MIT), OpenAI Whisper model weights (MIT), and any Ollama model you choose (for example Qwen2.5), which you download separately under its own license.
 
 ## Acknowledgements
 
-[WhisperKit](https://github.com/argmaxinc/WhisperKit) by Argmax · [OpenAI Whisper](https://github.com/openai/whisper) · [Ollama](https://ollama.com) · [Qwen2.5](https://github.com/QwenLM/Qwen2.5) · Inspired by [Wispr Flow](https://wisprflow.ai). LocalFlow is an independent project and is not affiliated with Wispr.
+[WhisperKit](https://github.com/argmaxinc/WhisperKit) by Argmax · [Sparkle](https://sparkle-project.org) · [OpenAI Whisper](https://github.com/openai/whisper) · [Ollama](https://ollama.com) · [Qwen2.5](https://github.com/QwenLM/Qwen2.5) · Inspired by [Wispr Flow](https://wisprflow.ai). LocalFlow is an independent project and is not affiliated with Wispr.

@@ -75,6 +75,22 @@ private struct GeneralSettings: View {
                 }
             }
 
+            Section("Updates") {
+                Toggle("Automatically check for updates", isOn: Binding(
+                    get: { model.updates.automaticallyChecksForUpdates },
+                    set: { model.updates.automaticallyChecksForUpdates = $0 }
+                ))
+                LabeledContent("Version") {
+                    HStack {
+                        Text(UpdateController.currentVersion)
+                        Button("Check Now") { model.updates.checkForUpdates() }
+                            .disabled(!model.updates.canCheckForUpdates)
+                    }
+                }
+                Text("Updates come from GitHub Releases, are verified with LocalFlow's signing key, and install with one click. Checking sends no personal data.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section {
                 Text("Tips: press **Esc** while transcribing to cancel. Pressing another key while holding the hotkey cancels too, so ⌥ shortcuts keep working.")
                     .font(.caption).foregroundStyle(.secondary)
