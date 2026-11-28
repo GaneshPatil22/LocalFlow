@@ -70,7 +70,7 @@ The Setup Guide walks you through each step, with a ✅ when it's done:
 4. **Speech model:** downloads once (~626 MB). The **first load compiles the model for your chip and can take a few minutes.** After that, launches take seconds and work offline.
 5. **Try it:** click in the box, hold **Right Option**, say something, release.
 
-Then turn on **Settings › General › Launch LocalFlow at login** so it's always there.
+Then turn on **Settings › General › Launch LocalFlow at login** so it's always there. To do it from the terminal instead, run `open /Applications/LocalFlow.app --args --enable-launch-at-login`.
 
 ---
 

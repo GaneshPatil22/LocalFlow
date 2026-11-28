@@ -64,8 +64,12 @@ final class AppModel {
         if !settings.hasCompletedOnboarding || !permissions.microphone || !permissions.accessibility {
             showOnboarding()
         }
-        // Developer convenience: `open LocalFlow.app --args --show-settings`.
+        // Command-line conveniences: `open /Applications/LocalFlow.app --args --show-settings`
+        // and `--enable-launch-at-login` (same as the Settings toggle, scriptable).
         if CommandLine.arguments.contains("--show-settings") { showSettings() }
+        if CommandLine.arguments.contains("--enable-launch-at-login"), !LaunchAtLogin.isEnabled {
+            setLaunchAtLogin(true)
+        }
     }
 
     // MARK: - Settings
