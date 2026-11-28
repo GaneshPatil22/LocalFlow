@@ -91,6 +91,15 @@ private struct GeneralSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            Section("Uninstall") {
+                HStack {
+                    Text("Remove LocalFlow and choose whether to keep your history, settings and models.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Uninstall LocalFlow…", role: .destructive) { model.showUninstall() }
+                }
+            }
+
             Section {
                 Text("Tips: press **Esc** while transcribing to cancel. Pressing another key while holding the hotkey cancels too, so ⌥ shortcuts keep working.")
                     .font(.caption).foregroundStyle(.secondary)

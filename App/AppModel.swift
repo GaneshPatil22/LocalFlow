@@ -269,9 +269,83 @@ final class AppModel {
         }
     }
 
+    func showUninstall() {
+        windows.show(id: "uninstall", title: "Uninstall LocalFlow", size: CGSize(width: 560, height: 640)) {
+            UninstallView(model: self)
+        }
+    }
+
+    func closeUninstall() {
+        windows.close(id: "uninstall")
+    }
+
     func completeOnboarding() {
         update { $0.hasCompletedOnboarding = true }
         windows.close(id: "onboarding")
+    }
+
+    // MARK: - Uninstall
+
+    struct UninstallInfo {
+        var modelsBytes: Int64
+        var historyCount: Int
+        var settingsSummary: String
+        /// The configured cleanup model, if Ollama is running and has it pulled.
+        var ollamaModel: (name: String, bytes: Int64)?
+    }
+
+    func uninstallInfo() async -> UninstallInfo {
+        let modelsFolder = ModelManager.baseDirectory
+        let modelsBytes = await Task.detached { Uninstaller.allocatedSize(of: modelsFolder) }.value
+        var ollamaModel: (String, Int64)?
+        if let cleaner = try? OllamaCleaner(settings: settings.cleanup),
+           let details = try? await cleaner.installedModelDetails(),
+           let match = details.first(where: { $0.name == settings.cleanup.model }) {
+            ollamaModel = (match.name, match.size)
+        }
+        return UninstallInfo(
+            modelsBytes: modelsBytes,
+            historyCount: history.records.count,
+            settingsSummary: "\(settings.vocabulary.count) vocabulary terms, hotkey, language and other preferences",
+            ollamaModel: ollamaModel
+        )
+    }
+
+    /// Removes LocalFlow per `options`, moves the app to the Trash, then quits.
+    func performUninstall(_ options: UninstallOptions) async {
+        let plan = UninstallPlan.make(
+            options: options,
+            home: FileManager.default.homeDirectoryForCurrentUser,
+            bundleIdentifier: Bundle.main.bundleIdentifier ?? "com.ganeshpatil.LocalFlow",
+            ollamaModel: settings.cleanup.model
+        )
+        await transcriber.unload() // release the model files before deleting them
+        let cleanupSettings = settings.cleanup
+        var report = await Uninstaller.run(plan, cleanupSettings: cleanupSettings)
+
+        if LaunchAtLogin.isEnabled { try? LaunchAtLogin.setEnabled(false) }
+        Uninstaller.resetPermissions(bundleIdentifier: Bundle.main.bundleIdentifier)
+        if let appProblem = Uninstaller.moveAppToTrash() { report.failures.append(appProblem) }
+
+        let alert = NSAlert()
+        alert.alertStyle = report.failures.isEmpty ? .informational : .warning
+        alert.messageText = report.failures.isEmpty ? "LocalFlow has been uninstalled" : "LocalFlow was uninstalled, with some issues"
+        var lines = ["Freed about \(ByteCountFormatter.string(fromByteCount: report.freedBytes, countStyle: .file))."]
+        if !options.removeHistory || !options.removeSettings {
+            lines.append("Kept: " + [options.removeHistory ? nil : "transcript history", options.removeSettings ? nil : "settings and vocabulary"]
+                .compactMap { $0 }.joined(separator: " and ") + ". Reinstalling LocalFlow picks them up again.")
+        }
+        lines += report.failures.map { "• \($0)" }
+        alert.informativeText = lines.joined(separator: "\n\n")
+        alert.addButton(withTitle: "Quit")
+        NSApp.activate()
+        alert.runModal()
+
+        if plan.removesSettingsDomain, let bundleID = Bundle.main.bundleIdentifier {
+            UserDefaults.standard.removePersistentDomain(forName: bundleID)
+        }
+        // exit() rather than terminate(): avoids termination-time writes recreating the deleted preferences.
+        exit(0)
     }
 
     // MARK: - Feedback

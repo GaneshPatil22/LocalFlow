@@ -161,6 +161,8 @@ TCC grants are keyed to the code signature. `Config/Signing.xcconfig` defaults t
 | `App/System/PasteInserter.swift` | NSPasteboard adapter; ⌘V via CGEvent; secure-field check |
 | `App/System/Permissions.swift` | Mic, Accessibility and Input Monitoring status, requests, polling |
 | `App/System/LaunchAtLogin.swift` | `SMAppService.mainApp` wrapper |
+| `App/System/Uninstaller.swift`, `App/UI/UninstallView.swift` | Executes an `UninstallPlan`: deletes files, optional Ollama model, login item, TCC reset, app to Trash |
+| `DictationCore/UninstallPlan.swift` | Pure, tested list of what an uninstall removes for the chosen options (never outside LocalFlow's folders) |
 | `App/System/UpdateController.swift` | Sparkle updater, gentle reminders (notification + menu item), feed override for testing |
 | `scripts/make-dist.sh`, `make-appcast.py`, `release.sh` | Packaging, signed appcast generation, one-command GitHub release |
 | `App/Transcription/WhisperKitTranscriber.swift` | WhisperKit actor: load, warm-up, decode options, glossary prompt tokens |

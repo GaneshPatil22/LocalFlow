@@ -101,6 +101,7 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 | Switch language / AI cleanup quickly | Menu bar › **Language** / **AI Cleanup** |
 | Settings | Menu bar › **Settings…** (⌘,) |
 | Update | Menu bar › **Check for Updates…** (also checked automatically once a day if you allow it) |
+| Uninstall | **Settings › General › Uninstall LocalFlow…** (see below) |
 
 **The floating pill** at the bottom of the screen shows **Listening** with a live level meter while you hold the key, then **Transcribing**. If something goes wrong (for example a missing permission), the reason is shown there.
 
@@ -129,6 +130,20 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 **History.** The last 20 transcripts with date, duration and whether AI cleaned them. You can show the raw Whisper output, copy, delete, or clear all.
 
 ---
+
+## Uninstalling
+
+Use **Settings › General › Uninstall LocalFlow…**. Dragging the app to the Trash alone leaves the speech models (hundreds of MB) and other data behind.
+
+| | |
+|---|---|
+| **Always removed** | LocalFlow.app (moved to the Trash), the launch-at-login item, LocalFlow's Microphone/Accessibility permissions, caches and temporary files |
+| **Speech models** | Removed by default, which frees the most space |
+| **Transcript history** | Kept by default |
+| **Settings and vocabulary** | Kept by default, so a reinstall picks up where you left off |
+| **Ollama cleanup model** | Optional (e.g. `qwen2.5:3b`, ~2 GB). Only offered if Ollama has it. |
+
+Use **Keep My Data** or **Remove Everything** to set all the checkboxes at once. Ollama itself is never removed, because other apps may use it. To remove it, drag Ollama to the Trash or run `brew uninstall ollama`.
 
 ## AI cleanup with Ollama (optional)
 
@@ -251,7 +266,7 @@ LocalFlow/
 | `make release` | Build, sign, tag and publish a GitHub release; installed apps pick it up as an update ([docs/RELEASING.md](docs/RELEASING.md)) |
 | `make reset-permissions` | Reset LocalFlow's TCC grants |
 | `make logs` | Stream the app's logs |
-| `make uninstall` | Remove the app (models and history stay in Application Support) |
+| `make uninstall` | Developer shortcut: remove the app only (use the in-app Uninstall for a full cleanup) |
 
 Open in Xcode with `xcodegen generate && open LocalFlow.xcodeproj`.
 

@@ -127,13 +127,32 @@ public struct OllamaCleaner: TranscriptCleaning {
 
     /// Lists locally pulled models (`/api/tags`). Used by Settings to test the connection.
     public func installedModels() async throws -> [String] {
+        try await installedModelDetails().map(\.name)
+    }
+
+    /// Locally pulled models with their on-disk size in bytes.
+    public func installedModelDetails() async throws -> [(name: String, size: Int64)] {
         let request = URLRequest(url: endpoint.appending(path: "api/tags"))
         let loader = loader
         let (data, response) = try await withTimeout(.seconds(2)) { try await loader.data(for: request) }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw CleanupError.badStatus(http.statusCode)
         }
-        return try JSONDecoder().decode(TagsResponse.self, from: data).models.map(\.name)
+        return try JSONDecoder().decode(TagsResponse.self, from: data).models.map { ($0.name, $0.size ?? 0) }
+    }
+
+    /// Deletes a pulled model (`DELETE /api/delete`). Used by Uninstall when the user opts in.
+    public func deleteModel(named name: String) async throws {
+        var request = URLRequest(url: endpoint.appending(path: "api/delete"))
+        request.httpMethod = "DELETE"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["model": name])
+        let loader = loader
+        let finalRequest = request
+        let (_, response) = try await withTimeout(.seconds(10)) { try await loader.data(for: finalRequest) }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw CleanupError.badStatus(http.statusCode)
+        }
     }
 
     /// Loads the model into memory so the first dictation doesn't pay the cold-start cost.
@@ -204,7 +223,10 @@ private struct ChatResponse: Decodable {
 }
 
 private struct TagsResponse: Decodable {
-    struct Model: Decodable { var name: String }
+    struct Model: Decodable {
+        var name: String
+        var size: Int64?
+    }
     var models: [Model]
 }
 
