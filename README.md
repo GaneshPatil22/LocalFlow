@@ -266,7 +266,7 @@ All business logic lives in `DictationCore` behind protocols (`AudioRecording`, 
 
 [MIT](LICENSE) © 2026 Ganesh Patil. Free to use, modify and share.
 
-Third-party components keep their own licenses: WhisperKit (MIT), OpenAI Whisper model weights (MIT), and Qwen2.5 via Ollama (Apache 2.0, downloaded separately by the user).
+Third-party components keep their own licenses: WhisperKit (MIT), OpenAI Whisper model weights (MIT), and any Ollama model you choose (for example Qwen2.5), which you download separately under its own license.
 
 ## Acknowledgements
 
