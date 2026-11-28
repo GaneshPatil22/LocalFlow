@@ -29,6 +29,9 @@ targets:
       Release: Config/Signing.xcconfig
     sources:
       - path: App
+      # Ship the license inside the bundle (Contents/Resources/LICENSE).
+      - path: LICENSE
+        buildPhase: resources
     dependencies:
       - package: WhisperKit
         product: WhisperKit

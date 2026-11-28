@@ -12,17 +12,24 @@ xcodegen generate >/dev/null
 xcodebuild -project LocalFlow.xcodeproj -scheme LocalFlow -configuration Release -derivedDataPath build -quiet clean build
 codesign --verify --deep --strict "$APP"
 
+test -f "$APP/Contents/Resources/LICENSE" || { echo "LICENSE missing from app bundle" >&2; exit 1; }
+
 rm -rf "$OUT" && mkdir -p "$OUT"
-
-# ZIP (ditto preserves the code signature and extended attributes correctly)
-ditto -c -k --keepParent "$APP" "$OUT/$NAME.zip"
-
-# DMG with an /Applications shortcut for drag-and-drop install
 STAGE=$(mktemp -d)
-cp -R "$APP" "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "LocalFlow ${VERSION}" -srcfolder "$STAGE" -ov -format UDZO -fs HFS+ "$OUT/$NAME.dmg" >/dev/null
-rm -rf "$STAGE"
+trap 'rm -rf "$STAGE"' EXIT
+
+# Common payload: the app plus the license next to it.
+mkdir -p "$STAGE/$NAME"
+ditto "$APP" "$STAGE/$NAME/LocalFlow.app"
+cp LICENSE "$STAGE/$NAME/LICENSE.txt"
+
+# ZIP: unzips to a LocalFlow-x.y.z folder. No AppleDouble (._) entries: CLI `unzip` would
+# drop them into the bundle as files and break the signature (which lives in _CodeSignature/).
+ditto -c -k --norsrc --noextattr --noacl --keepParent "$STAGE/$NAME" "$OUT/$NAME.zip"
+
+# DMG: adds an /Applications shortcut for drag-and-drop install.
+ln -s /Applications "$STAGE/$NAME/Applications"
+hdiutil create -volname "LocalFlow ${VERSION}" -srcfolder "$STAGE/$NAME" -ov -format UDZO -fs HFS+ "$OUT/$NAME.dmg" >/dev/null
 
 (cd "$OUT" && shasum -a 256 "$NAME.dmg" "$NAME.zip" > SHA256SUMS.txt)
 echo "Built $OUT/$NAME.dmg and $OUT/$NAME.zip"
