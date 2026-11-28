@@ -45,8 +45,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: LocalFlow
-        CFBundleShortVersionString: "1.1.0"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.1.1"
+        CFBundleVersion: "4"
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.productivity
         NSMicrophoneUsageDescription: LocalFlow records your voice while you hold the dictation hotkey and transcribes it on-device.

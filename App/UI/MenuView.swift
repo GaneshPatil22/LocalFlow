@@ -60,6 +60,7 @@ struct MenuView: View {
             .disabled(!model.updates.canCheckForUpdates)
         Button("Quit LocalFlow") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
+        Text("LocalFlow \(UpdateController.currentVersion)")
     }
 
     private static func truncated(_ text: String) -> String {
