@@ -59,6 +59,7 @@ struct MenuView: View {
 
         Button("Settings…") { model.showSettings() }
             .keyboardShortcut(",")
+        Button("How to Use LocalFlow…") { model.showHowTo() }
         Button("Setup Guide…") { model.showOnboarding() }
         Button("Check for Updates…") { model.updates.checkForUpdates() }
             .disabled(!model.updates.canCheckForUpdates)

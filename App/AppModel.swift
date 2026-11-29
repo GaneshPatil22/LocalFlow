@@ -140,6 +140,7 @@ final class AppModel {
         // Command-line conveniences: `open /Applications/LocalFlow.app --args --show-settings`
         // and `--enable-launch-at-login` (same as the Settings toggle, scriptable).
         if CommandLine.arguments.contains("--show-settings") { showSettings() }
+        if CommandLine.arguments.contains("--show-how-to") { showHowTo() }
         if CommandLine.arguments.contains("--enable-launch-at-login"), !LaunchAtLogin.isEnabled {
             setLaunchAtLogin(true)
         }
@@ -518,6 +519,12 @@ final class AppModel {
     func showSettings() {
         windows.show(id: "settings", title: "LocalFlow Settings", size: CGSize(width: 780, height: 600)) {
             SettingsView(model: self)
+        }
+    }
+
+    func showHowTo() {
+        windows.show(id: "howto", title: "How to Use LocalFlow", size: CGSize(width: 760, height: 680)) {
+            HowToView(model: self)
         }
     }
 

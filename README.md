@@ -109,6 +109,7 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 | Translate while dictating | Menu bar › **Translate To** |
 | Re-paste a recent transcript | Menu bar › **Paste Recent Transcript** |
 | Switch language / AI cleanup quickly | Menu bar › **Language** / **AI Cleanup** |
+| Learn the use cases | Menu bar › **How to Use LocalFlow…**: primary, secondary and good-to-have use cases, each with steps and before/after examples |
 | Settings | Menu bar › **Settings…** (⌘,) |
 | Update | Menu bar › **Check for Updates…** (also checked automatically once a day if you allow it) |
 | Uninstall | **Settings › General › Uninstall LocalFlow…** (see below) |

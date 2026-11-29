@@ -12,7 +12,7 @@ A fully local, Wispr Flow–style dictation app for macOS (Apple Silicon). The u
 - `make logs`: streams the app's unified logs.
 - `make release`: publishes a GitHub release that installed apps receive as an update. Follow `docs/RELEASING.md`: bump **both** `CFBundleShortVersionString` and `CFBundleVersion` (an integer that must increase), and write `release-notes/<version>.md`.
 - `/Applications/LocalFlow.app/Contents/MacOS/LocalFlow --transcribe-file <audio>`: runs the exact dictation transcription path (model, options, refiner) on a file, prints raw and final text, and quits. To debug a bad transcript, use its saved recording in `~/Library/Application Support/LocalFlow/Recordings/<record id>.wav`.
-- `open /Applications/LocalFlow.app --args --show-settings` opens the Settings window on launch, which is handy for checking UI changes.
+- `open /Applications/LocalFlow.app --args --show-settings` opens the Settings window on launch, which is handy for checking UI changes. `--show-how-to` opens the How to Use window (`App/UI/HowToView.swift`); update its use cases and examples when a feature changes.
 
 ## Project layout
 - `project.yml` is the source of truth for the Xcode project. **Never edit `LocalFlow.xcodeproj`.** It is generated and gitignored. New files under `App/` are picked up on the next `xcodegen generate`.
