@@ -47,6 +47,8 @@ final class AppModel {
     private(set) var playback: (id: UUID, paused: Bool)?
     @ObservationIgnored private let transcriber = WhisperKitTranscriber()
     @ObservationIgnored private let correctionWatcher = CorrectionWatcher()
+    @ObservationIgnored private let selectionReader = SelectionReader()
+    @ObservationIgnored private let screenContext = ScreenContextReader()
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored private let inserter = ClipboardInserter(pasteboard: SystemPasteboard(), sendPaste: KeyboardPaster.sendCommandV)
     @ObservationIgnored private let hotkeyMonitor: HotkeyMonitor
@@ -80,7 +82,11 @@ final class AppModel {
             do {
                 let samples = try await transcriber.loadAudio(path: path)
                 let started = Date()
-                let raw = try await transcriber.transcribe(samples)
+                // Optional: --hints "Shayaan,CoreLearnly" simulates names read from the screen.
+                let hints = CommandLine.arguments.firstIndex(of: "--hints").flatMap { index in
+                    CommandLine.arguments.indices.contains(index + 1) ? CommandLine.arguments[index + 1] : nil
+                }?.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } ?? []
+                let raw = try await transcriber.transcribe(samples, hints: hints)
                 let seconds = Date().timeIntervalSince(started)
                 let refined = await dictation.refiner.refine(raw)
                 print("AUDIO: \(String(format: "%.1f", Double(samples.count) / 16_000)) s, transcribed in \(String(format: "%.2f", seconds)) s")
@@ -110,14 +116,18 @@ final class AppModel {
         dictation.onTranscriptAudio = { [weak self] id, samples in self?.pendingAudio = (id, samples) }
         dictation.contextProvider = { [weak self] in
             let app = NSWorkspace.shared.frontmostApplication
-            return self?.settings.styles.context(bundleID: app?.bundleIdentifier, appName: app?.localizedName) ?? DictationContext()
+            guard let self else { return DictationContext() }
+            var context = self.settings.styles.context(bundleID: app?.bundleIdentifier, appName: app?.localizedName)
+            if self.settings.useScreenContext { context.screenTerms = self.screenContext.terms }
+            return context
         }
         correctionWatcher.onCorrections = { [weak self] corrections in self?.learn(corrections) }
         savedRecordings = Set(history.records.map(\.id).filter(recordingStore.exists))
         dictation.readinessCheck = { [modelManager] in
             modelManager.state == .ready ? nil : "Whisper model isn't ready yet (\(modelManager.state.shortDescription))."
         }
-        hotkeyMonitor.onEvent = { [dictation] event in dictation.handle(event) }
+        hotkeyMonitor.onEvent = { [dictation] event, mode in dictation.handle(event, mode: mode) }
+        dictation.selectionReader = selectionReader
 
         updates.start()
         permissions.startPolling { [weak self] in self?.startHotkeyIfPossible() }
@@ -155,6 +165,8 @@ final class AppModel {
 
     private func apply(previous: AppSettings?) {
         hotkeyMonitor.trigger = settings.hotkey
+        hotkeyMonitor.editTrigger = settings.effectiveEditHotkey
+        dictation.editor = try? OllamaCleaner(settings: settings.cleanup)
         recorder.preferredDeviceUID = settings.inputDeviceUID
         recorder.noiseSuppression = settings.noiseSuppression
         if !settings.learnFromCorrections { correctionWatcher.cancel() }
@@ -174,7 +186,9 @@ final class AppModel {
             if modelChanged { await modelManager.load(variant: variant) }
         }
 
-        if settings.cleanup.enabled, previous?.cleanup != settings.cleanup {
+        let usesOllama = settings.cleanup.enabled || settings.translateTo != nil
+        let usedOllama = previous.map { $0.cleanup.enabled || $0.translateTo != nil } ?? false
+        if usesOllama, previous?.cleanup != settings.cleanup || !usedOllama {
             Task { await refreshOllamaStatus(warmUp: true) }
         }
     }
@@ -189,9 +203,11 @@ final class AppModel {
                 cleanupEnabled: cleanup.enabled,
                 removeRepeatedWords: settings.removeRepeatedWords,
                 applyStyles: true,
-                snippets: settings.snippets
+                snippets: settings.snippets,
+                translateTo: settings.translateTo
             ),
-            cleaner: cleanup.enabled ? try? OllamaCleaner(settings: cleanup) : nil
+            cleaner: cleanup.enabled ? try? OllamaCleaner(settings: cleanup) : nil,
+            translator: settings.translateTo == nil ? nil : try? OllamaCleaner(settings: cleanup)
         )
     }
 
@@ -254,7 +270,7 @@ final class AppModel {
         history.add(record)
         try? historyStore.save(history)
         saveRecording(for: record.id)
-        if settings.learnFromCorrections, record.pasteError == nil {
+        if settings.learnFromCorrections, record.pasteError == nil, record.mode == nil {
             correctionWatcher.watch(pasted: record.text)
         }
 
@@ -593,7 +609,14 @@ final class AppModel {
     // MARK: - Feedback
 
     private func phaseChanged(_ phase: DictationPhase) {
-        indicator.update(phase)
+        indicator.update(phase, mode: dictation.activeMode)
+        if phase == .recording {
+            if settings.useScreenContext, dictation.activeMode == .dictate {
+                screenContext.capture(excluding: settings.vocabulary.map(\.term))
+            } else {
+                screenContext.clear()
+            }
+        }
         guard settings.soundEffects else { return }
         switch phase {
         case .recording: SoundEffects.play(.start)
@@ -611,8 +634,9 @@ final class AppModel {
 
     var menuBarSymbol: String {
         switch dictation.phase {
-        case .recording: "mic.fill"
+        case .recording: dictation.activeMode == .edit ? "pencil" : "mic.fill"
         case .transcribing: "ellipsis.bubble"
+        case .editing: "pencil.and.outline"
         case .failed: "exclamationmark.triangle"
         case .idle: modelManager.state == .ready && isHotkeyActive ? "waveform" : "waveform.slash"
         }
@@ -620,8 +644,12 @@ final class AppModel {
 
     var statusLine: String {
         switch dictation.phase {
-        case .recording: return "Listening… (release to insert, Esc to cancel)"
+        case .recording:
+            return dictation.activeMode == .edit
+                ? "Say what to change… (release to apply, Esc to cancel)"
+                : "Listening… (release to insert, Esc to cancel)"
         case .transcribing: return "Transcribing… (Esc to cancel)"
+        case .editing: return "Editing the selection… (Esc to cancel)"
         case .failed, .idle: break
         }
         // A working tap is the ground truth: with Accessibility granted, macOS allows a listen-only
@@ -632,7 +660,11 @@ final class AppModel {
                 : "Hotkey disabled: grant Accessibility or Input Monitoring"
         }
         switch modelManager.state {
-        case .ready: return "Ready. Hold \(settings.hotkey.displayName) to dictate"
+        case .ready:
+            if let edit = settings.effectiveEditHotkey {
+                return "Ready. Hold \(settings.hotkey.shortName) to dictate, \(edit.shortName) to edit a selection"
+            }
+            return "Ready. Hold \(settings.hotkey.displayName) to dictate"
         default: return "Model: \(modelManager.state.shortDescription)"
         }
     }

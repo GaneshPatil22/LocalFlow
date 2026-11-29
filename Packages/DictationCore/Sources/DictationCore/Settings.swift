@@ -4,6 +4,8 @@ import Foundation
 public enum HotkeyTrigger: String, Codable, CaseIterable, Sendable, Identifiable {
     case rightOption
     case fn
+    case rightCommand
+    case rightControl
 
     public var id: String { rawValue }
 
@@ -11,6 +13,17 @@ public enum HotkeyTrigger: String, Codable, CaseIterable, Sendable, Identifiable
         switch self {
         case .rightOption: "Right Option (⌥)"
         case .fn: "Fn / Globe (🌐)"
+        case .rightCommand: "Right Command (⌘)"
+        case .rightControl: "Right Control (⌃)"
+        }
+    }
+
+    public var shortName: String {
+        switch self {
+        case .rightOption: "Right ⌥"
+        case .fn: "Fn"
+        case .rightCommand: "Right ⌘"
+        case .rightControl: "Right ⌃"
         }
     }
 }
@@ -131,6 +144,18 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var dismissedSuggestions: [String] = []
     /// Apple's voice processing on the microphone: noise suppression and automatic gain.
     public var noiseSuppression = false
+    /// Hold `editHotkey` with text selected and say what to change ("make it shorter").
+    public var voiceEditingEnabled = true
+    public var editHotkey: HotkeyTrigger = .rightCommand
+    /// Translate every dictation into this language (a `TranslationLanguage` name). nil = off.
+    public var translateTo: String?
+    /// Read the text around the cursor and hint its names and terms to Whisper and the AI.
+    public var useScreenContext = true
+
+    /// The edit hotkey, unless it collides with the dictation hotkey.
+    public var effectiveEditHotkey: HotkeyTrigger? {
+        voiceEditingEnabled && editHotkey != hotkey ? editHotkey : nil
+    }
 
     public init() {}
 
@@ -138,6 +163,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case hotkey, modelVariant, languageMode, appendTrailingSpace, soundEffects, inputDeviceUID
         case vocabulary, biasWhisperWithVocabulary, cleanup, hasCompletedOnboarding, keepDictationLog, keepRecordings
         case removeRepeatedWords, styles, snippets, learnFromCorrections, vocabularySuggestions, dismissedSuggestions, noiseSuppression
+        case voiceEditingEnabled, editHotkey, translateTo, useScreenContext
     }
 
     /// Tolerant decoding: missing or invalid values fall back to defaults instead of wiping all settings.
@@ -163,6 +189,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         vocabularySuggestions = c.value(.vocabularySuggestions, default: d.vocabularySuggestions)
         dismissedSuggestions = c.value(.dismissedSuggestions, default: d.dismissedSuggestions)
         noiseSuppression = c.value(.noiseSuppression, default: d.noiseSuppression)
+        voiceEditingEnabled = c.value(.voiceEditingEnabled, default: d.voiceEditingEnabled)
+        editHotkey = c.value(.editHotkey, default: d.editHotkey)
+        translateTo = try? c.decodeIfPresent(String.self, forKey: .translateTo)
+        useScreenContext = c.value(.useScreenContext, default: d.useScreenContext)
     }
 }
 

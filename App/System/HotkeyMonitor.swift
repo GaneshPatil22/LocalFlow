@@ -5,13 +5,21 @@ import DictationCore
 /// Requires Input Monitoring. Listen-only means we never swallow or delay keystrokes.
 @MainActor
 final class HotkeyMonitor {
-    var onEvent: ((HotkeyEvent) -> Void)?
+    var onEvent: ((HotkeyEvent, DictationMode) -> Void)?
     var trigger: HotkeyTrigger {
         get { decoder.trigger }
         set { decoder.trigger = newValue }
     }
+    /// Second key for voice editing of selected text; nil = off.
+    var editTrigger: HotkeyTrigger? {
+        didSet {
+            guard editTrigger != oldValue else { return }
+            editDecoder = editTrigger.map { HotkeyDecoder(trigger: $0) }
+        }
+    }
 
     private var decoder: HotkeyDecoder
+    private var editDecoder: HotkeyDecoder?
     private var tap: CFMachPort?
 
     init(trigger: HotkeyTrigger) {
@@ -40,19 +48,19 @@ final class HotkeyMonitor {
     }
 
     fileprivate func handle(type: CGEventType, keyCode: Int64, flags: UInt64) {
-        let event: HotkeyEvent?
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
-            event = nil
         case .flagsChanged:
-            event = decoder.flagsChanged(keyCode: keyCode, flags: flags)
+            if let event = decoder.flagsChanged(keyCode: keyCode, flags: flags) { onEvent?(event, .dictate) }
+            if let event = editDecoder?.flagsChanged(keyCode: keyCode, flags: flags) { onEvent?(event, .edit) }
         case .keyDown:
-            event = decoder.keyDown(keyCode: keyCode)
+            if let event = decoder.keyDown(keyCode: keyCode) { onEvent?(event, .dictate) }
+            // Esc is reported once (above); the edit decoder only adds chord cancels for its own key.
+            if let event = editDecoder?.keyDown(keyCode: keyCode), event != .escape { onEvent?(event, .edit) }
         default:
-            event = nil
+            break
         }
-        if let event { onEvent?(event) }
     }
 }
 

@@ -16,12 +16,13 @@ final class RecordingIndicatorController {
         self.levelMeter = levelMeter
     }
 
-    func update(_ phase: DictationPhase) {
+    func update(_ phase: DictationPhase, mode: DictationMode = .dictate) {
         hideTask?.cancel()
+        state.mode = mode
         switch phase {
         case .idle:
             panel?.orderOut(nil)
-        case .recording, .transcribing:
+        case .recording, .transcribing, .editing:
             state.phase = phase
             show()
         case .failed:
@@ -75,6 +76,7 @@ final class RecordingIndicatorController {
 @Observable
 private final class IndicatorState {
     var phase: DictationPhase = .idle
+    var mode: DictationMode = .dictate
 }
 
 private struct IndicatorView: View {
@@ -85,11 +87,17 @@ private struct IndicatorView: View {
         HStack(spacing: 8) {
             switch state.phase {
             case .recording:
+                if state.mode == .edit {
+                    Image(systemName: "pencil").foregroundStyle(.orange)
+                }
                 LevelBars(levelMeter: levelMeter)
-                Text("Listening")
+                Text(state.mode == .edit ? "Say the edit" : "Listening")
             case .transcribing:
                 ProgressView().controlSize(.small)
                 Text("Transcribing")
+            case .editing:
+                ProgressView().controlSize(.small)
+                Text("Editing")
             case let .failed(message):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
                 Text(message)

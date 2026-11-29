@@ -49,6 +49,10 @@ public struct TranscriptRecord: Codable, Equatable, Sendable, Identifiable {
     /// App category the text went into (`AppCategory` raw value) and the writing style applied.
     public var appCategory: String?
     public var style: String?
+    /// "edit" for voice edits of selected text (nil = dictation). `rawText` is then the spoken instruction.
+    public var mode: String?
+    /// For voice edits: the selected text before the edit.
+    public var sourceText: String?
 
     public init(
         id: UUID = UUID(),
@@ -84,7 +88,7 @@ public struct TranscriptRecord: Codable, Equatable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, date, text, rawText, preCleanupText, cleanedByLLM, cleanupFailure, pasteError
-        case durationSeconds, timing, targetApp, modelVariant, languageMode, cleanupModel, appCategory, style
+        case durationSeconds, timing, targetApp, modelVariant, languageMode, cleanupModel, appCategory, style, mode, sourceText
     }
 
     /// Tolerant decoding so history written by older versions still loads.
@@ -106,6 +110,8 @@ public struct TranscriptRecord: Codable, Equatable, Sendable, Identifiable {
         cleanupModel = c.value(.cleanupModel, default: nil)
         appCategory = c.value(.appCategory, default: nil)
         style = c.value(.style, default: nil)
+        mode = c.value(.mode, default: nil)
+        sourceText = c.value(.sourceText, default: nil)
     }
 }
 

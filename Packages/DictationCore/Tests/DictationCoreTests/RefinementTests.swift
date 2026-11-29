@@ -352,4 +352,34 @@ struct OllamaLiveTests {
         #expect(question.lowercased().contains("capital of france"))
         #expect(!question.contains("Paris"))
     }
+
+    @Test func editsSelectionByInstruction() async throws {
+        let room = try await cleaner.edit("The meeting is at 4 PM in room 12.", instruction: "the room is 14 not 12", context: DictationContext())
+        print("LIVE edit room:", room)
+        #expect(room.contains("14") && !room.contains("12"))
+
+        let formal = try await cleaner.edit("hey can u send me the report asap thx", instruction: "make it more formal", context: DictationContext())
+        print("LIVE edit formal:", formal)
+        #expect(formal.lowercased().contains("report"))
+        #expect(!formal.contains(" u "))
+
+        let list = try await cleaner.edit("we need milk eggs bread and coffee", instruction: "make it a bullet list", context: DictationContext())
+        print("LIVE edit list:", list.debugDescription)
+        #expect(list.components(separatedBy: "\n").count >= 4)
+    }
+
+    @Test func translatesDictation() async throws {
+        let english = try await cleaner.edit(
+            "um kal shaam ko uh meeting hai na", instruction: TranslationLanguage.dictationInstruction(for: "English"),
+            context: DictationContext()
+        )
+        print("LIVE translate en:", english)
+        #expect(english.lowercased().contains("tomorrow") || english.lowercased().contains("evening"))
+        #expect(!english.lowercased().contains("um "))
+
+        let spanish = try await cleaner.edit("The build is ready for review.", instruction: "translate to spanish", context: DictationContext())
+        print("LIVE translate es:", spanish)
+        #expect(!spanish.contains("build is ready"))
+    }
 }
+

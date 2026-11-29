@@ -24,13 +24,15 @@ actor FakeTranscriber: Transcribing {
     var delay: Duration = .zero
     var onTranscribe: (@Sendable () -> Void)?
     private(set) var receivedSampleCounts: [Int] = []
+    private(set) var receivedHints: [[String]] = []
 
     func set(_ result: Result<String, any Error>) { self.result = result }
     func set(delay: Duration) { self.delay = delay }
     func set(onTranscribe: @escaping @Sendable () -> Void) { self.onTranscribe = onTranscribe }
 
-    func transcribe(_ samples: [Float]) async throws -> String {
+    func transcribe(_ samples: [Float], hints: [String]) async throws -> String {
         receivedSampleCounts.append(samples.count)
+        receivedHints.append(hints)
         onTranscribe?()
         if delay > .zero { try? await Task.sleep(for: delay) }
         return try result.get()

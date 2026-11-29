@@ -8,6 +8,8 @@ public struct RefinementOptions: Sendable, Equatable {
     public var removeRepeatedWords: Bool
     public var applyStyles: Bool
     public var snippets: [Snippet]
+    /// Translate the dictation into this language (via `translator`); nil = off.
+    public var translateTo: String?
 
     public init(
         appendTrailingSpace: Bool = true,
@@ -16,7 +18,8 @@ public struct RefinementOptions: Sendable, Equatable {
         cleanupEnabled: Bool = false,
         removeRepeatedWords: Bool = false,
         applyStyles: Bool = false,
-        snippets: [Snippet] = []
+        snippets: [Snippet] = [],
+        translateTo: String? = nil
     ) {
         self.appendTrailingSpace = appendTrailingSpace
         self.vocabulary = vocabulary
@@ -25,6 +28,7 @@ public struct RefinementOptions: Sendable, Equatable {
         self.removeRepeatedWords = removeRepeatedWords
         self.applyStyles = applyStyles
         self.snippets = snippets
+        self.translateTo = translateTo
     }
 }
 
@@ -48,11 +52,25 @@ public struct RefinedTranscript: Sendable, Equatable {
 public struct TranscriptRefiner: Sendable {
     public var options: RefinementOptions
     public var cleaner: (any TranscriptCleaning)?
+    /// Used for translation (independent of the cleanup toggle).
+    public var translator: (any TextEditing)?
     private let postProcessor = TranscriptPostProcessor(appendTrailingSpace: false)
 
-    public init(options: RefinementOptions = RefinementOptions(), cleaner: (any TranscriptCleaning)? = nil) {
+    public init(
+        options: RefinementOptions = RefinementOptions(),
+        cleaner: (any TranscriptCleaning)? = nil,
+        translator: (any TextEditing)? = nil
+    ) {
         self.options = options
         self.cleaner = cleaner
+        self.translator = translator
+    }
+
+    /// A spoken edit instruction ("make it shorter"): filtered and vocabulary-corrected, nothing else.
+    public func refineInstruction(_ raw: String) -> String? {
+        guard var text = postProcessor.process(raw) else { return nil }
+        if options.transliterateToLatin { text = Transliteration.toLatin(text) }
+        return options.vocabulary.apply(to: text)
     }
 
     public func refine(_ raw: String, context: DictationContext = DictationContext()) async -> RefinedTranscript? {
@@ -70,15 +88,29 @@ public struct TranscriptRefiner: Sendable {
         var cleanupFailure: String?
         var preCleanupText: String?
         var cleanupSeconds: Double?
-        if options.cleanupEnabled, let cleaner {
+        let glossary = options.vocabulary.terms + context.screenTerms
+        if let language = options.translateTo, let translator {
+            // One AI pass that translates and cleans (fillers, self-corrections) at the same time.
             preCleanupText = text
             let started = ContinuousClock.now
-            defer {
-                let elapsed = ContinuousClock.now - started
-                cleanupSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-            }
+            defer { cleanupSeconds = Self.seconds(since: started) }
             do {
-                let cleaned = try await cleaner.clean(text, glossary: options.vocabulary.terms, context: context)
+                var editContext = context
+                editContext.screenTerms = glossary
+                let translated = try await translator.edit(
+                    text, instruction: TranslationLanguage.dictationInstruction(for: language), context: editContext
+                )
+                text = options.vocabulary.apply(to: translated)
+                cleanedByLLM = true
+            } catch {
+                cleanupFailure = "Translation skipped: " + error.localizedDescription
+            }
+        } else if options.cleanupEnabled, let cleaner {
+            preCleanupText = text
+            let started = ContinuousClock.now
+            defer { cleanupSeconds = Self.seconds(since: started) }
+            do {
+                let cleaned = try await cleaner.clean(text, glossary: glossary, context: context)
                 // Re-apply: small models sometimes "fix" CoreLearnly into Core Learnly.
                 text = options.vocabulary.apply(to: cleaned)
                 cleanedByLLM = true
@@ -99,6 +131,13 @@ public struct TranscriptRefiner: Sendable {
             cleanedByLLM: cleanedByLLM, cleanupFailure: cleanupFailure, cleanupSeconds: cleanupSeconds,
             styleApplied: options.applyStyles
         )
+    }
+}
+
+extension TranscriptRefiner {
+    static func seconds(since start: ContinuousClock.Instant) -> Double {
+        let elapsed = ContinuousClock.now - start
+        return Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
     }
 }
 

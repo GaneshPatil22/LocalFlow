@@ -45,6 +45,10 @@ struct MenuView: View {
         Picker("Language", selection: model.binding(\.languageMode)) {
             ForEach(LanguageMode.allCases) { Text($0.displayName).tag($0) }
         }
+        Picker("Translate To", selection: model.binding(\.translateTo)) {
+            Text("Off").tag(String?.none)
+            ForEach(TranslationLanguage.all, id: \.self) { Text($0).tag(Optional($0)) }
+        }
         Toggle("AI Cleanup (Ollama)", isOn: model.binding(\.cleanup.enabled))
 
         if case .failed = model.modelManager.state {

@@ -81,6 +81,10 @@ public struct HotkeyDecoder: Sendable {
     static let escapeKeyCode: Int64 = 53        // kVK_Escape
     static let rightOptionMask: UInt64 = 0x0000_0040  // NX_DEVICERALTKEYMASK
     static let fnMask: UInt64 = 0x0080_0000           // NX_SECONDARYFNMASK / CGEventFlags.maskSecondaryFn
+    static let rightCommandKeyCode: Int64 = 54  // kVK_RightCommand
+    static let rightControlKeyCode: Int64 = 62  // kVK_RightControl
+    static let rightCommandMask: UInt64 = 0x0000_0010  // NX_DEVICERCMDKEYMASK
+    static let rightControlMask: UInt64 = 0x0000_2000  // NX_DEVICERCTLKEYMASK
 
     public var trigger: HotkeyTrigger {
         didSet { if trigger != oldValue { isHeld = false } }
@@ -95,6 +99,8 @@ public struct HotkeyDecoder: Sendable {
         let (triggerKeyCode, mask) = switch trigger {
         case .rightOption: (Self.rightOptionKeyCode, Self.rightOptionMask)
         case .fn: (Self.fnKeyCode, Self.fnMask)
+        case .rightCommand: (Self.rightCommandKeyCode, Self.rightCommandMask)
+        case .rightControl: (Self.rightControlKeyCode, Self.rightControlMask)
         }
 
         guard keyCode == triggerKeyCode else {

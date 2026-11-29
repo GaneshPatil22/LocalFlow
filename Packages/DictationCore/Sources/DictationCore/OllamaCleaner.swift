@@ -142,12 +142,25 @@ public struct OllamaCleaner: TranscriptCleaning {
     }
 
     public func clean(_ text: String, glossary: [String], context: DictationContext) async throws -> String {
+        let content = try await chat(
+            Self.messages(for: text, glossary: glossary, category: context.category),
+            maxTokens: max(96, text.count),
+            timeout: effectiveTimeout(for: text)
+        )
+        let cleaned = Self.sanitize(content)
+        guard !cleaned.isEmpty else { throw CleanupError.emptyResponse }
+        guard Self.isPlausibleCleanup(original: text, cleaned: cleaned) else { throw CleanupError.rejected }
+        return cleaned
+    }
+
+    /// One non-streaming `/api/chat` call with a hard timeout.
+    func chat(_ messages: [ChatMessage], maxTokens: Int, timeout: Duration) async throws -> String {
         let body = ChatRequest(
             model: model,
-            messages: Self.messages(for: text, glossary: glossary, category: context.category),
+            messages: messages,
             stream: false,
             keepAlive: "30m",
-            options: .init(temperature: 0, numPredict: max(96, text.count))
+            options: .init(temperature: 0, numPredict: maxTokens)
         )
         var request = URLRequest(url: endpoint.appending(path: "api/chat"))
         request.httpMethod = "POST"
@@ -156,15 +169,11 @@ public struct OllamaCleaner: TranscriptCleaning {
 
         let loader = loader
         let finalRequest = request
-        let (data, response) = try await withTimeout(effectiveTimeout(for: text)) { try await loader.data(for: finalRequest) }
+        let (data, response) = try await withTimeout(timeout) { try await loader.data(for: finalRequest) }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw CleanupError.badStatus(http.statusCode)
         }
-        let content = try JSONDecoder().decode(ChatResponse.self, from: data).message.content
-        let cleaned = Self.sanitize(content)
-        guard !cleaned.isEmpty else { throw CleanupError.emptyResponse }
-        guard Self.isPlausibleCleanup(original: text, cleaned: cleaned) else { throw CleanupError.rejected }
-        return cleaned
+        return try JSONDecoder().decode(ChatResponse.self, from: data).message.content
     }
 
     /// Lists locally pulled models (`/api/tags`). Used by Settings to test the connection.

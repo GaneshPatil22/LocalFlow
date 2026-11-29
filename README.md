@@ -17,6 +17,9 @@ LocalFlow is a free, fully local dictation app for macOS, in the spirit of Wispr
 | 📋 **Clipboard-safe** | Your clipboard is saved before pasting and restored right after. Clipboard managers ignore the temporary entry. |
 | 📖 **Custom vocabulary** | Teach it your words (SwiftUI, Xcode, CoreLearnly, Swift Pune, Kubernetes…). It fixes spacing and casing automatically: "core learnly" → **CoreLearnly**. |
 | ✨ **AI cleanup (optional)** | A local LLM removes "um/uh/you know", applies your spoken corrections ("Friday, no wait, Monday" → "Monday"), fixes punctuation, and formats for the app: emails get a greeting line and paragraphs, notes get bullet lists. If Ollama isn't running, the uncleaned text is pasted instead. |
+| ✏️ **Edit by voice** | Select text in any app, hold **Right ⌘** and say what to change: "make it shorter", "change Friday to Monday", "more formal", "bullet points", "translate to Hindi". The selection is replaced. |
+| 🌐 **Translate as you speak** | Speak Hindi, Hinglish or any language and paste English, or the other way round. Pick a language in the menu. |
+| 👀 **Reads the screen for names** | Names and terms near your cursor (Shayaan, Kubectl, Zeplin…) are hinted to Whisper, so they're spelled the way they already appear. |
 | 🎨 **Styles per app** | Formal, Casual (no final period) or Very casual (all lowercase), chosen per kind of app: email, work chat, personal messages, notes, code. Apps are recognized automatically, and you can reassign any of them. |
 | ⚡ **Snippets** | Say a shortcut ("my linkedin") and LocalFlow pastes the saved text, inside a sentence or on its own. |
 | 🧠 **Learns your words** | Fix a name after it's pasted and LocalFlow suggests adding it to your vocabulary. You can also add words straight from History. Stutters like "the the" are removed without any AI. |
@@ -102,6 +105,8 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 | Cancel while recording | Press **Esc**, or any other key while holding the hotkey |
 | Cancel while transcribing | Press **Esc** |
 | Use ⌥ shortcuts normally | Right Option + another key cancels dictation and behaves as a normal shortcut |
+| Edit selected text by voice | Select text, **hold Right ⌘**, say the change ("make it shorter"), release |
+| Translate while dictating | Menu bar › **Translate To** |
 | Re-paste a recent transcript | Menu bar › **Paste Recent Transcript** |
 | Switch language / AI cleanup quickly | Menu bar › **Language** / **AI Cleanup** |
 | Settings | Menu bar › **Settings…** (⌘,) |
@@ -116,7 +121,7 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 
 ## Settings
 
-**General.** Hotkey (Right Option or Fn/🌐), language, microphone, noise reduction, sound cues, trailing space, launch at login, permission status, automatic update checks and the current version.
+**General.** Hotkey (Right Option, Fn/🌐, Right ⌘ or Right ⌃), language, microphone, noise reduction, voice editing (on/off and its key), translation, screen context, sound cues, trailing space, launch at login, permission status, automatic update checks and the current version.
 
 **Model.** Choose and download Whisper models:
 
@@ -129,6 +134,12 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 | Base (English) | ≈150 MB | English | Fastest, least accurate |
 
 **Vocabulary.** Add your terms. Spacing and casing variants are fixed automatically (`swift ui`, `Swift-UI`, `swiftui` → `SwiftUI`). Add **aliases** for other mis-hearings (for example `core learning app` → `CoreLearnly`). Terms can also be hinted to Whisper as a glossary prompt. The *Try it* box shows the result live.
+
+**Voice editing.** Select text anywhere, hold the edit key (Right ⌘ by default), say what to change, and release. LocalFlow reads the selection through Accessibility (or with a quick ⌘C for apps that don't expose it, restoring your clipboard after), asks your Ollama model to apply the instruction, and pastes the result over the selection. It handles shortening, tone ("more formal", "friendlier"), changing a detail ("the room is 14, not 12"), reformatting ("bullet list") and translating. It uses the model from AI Cleanup (`qwen2.5:7b` recommended) and works even with AI Cleanup off. If nothing is selected, nothing is changed. Every edit appears in History with the instruction and a diff.
+
+**Translation.** *Translate dictation to* (General, or the menu bar) turns every dictation into the chosen language in one AI pass that also removes fillers. Set *Language* to the language you speak, or Auto-detect. It adds about 0.3–2 s.
+
+**Screen context.** When you start dictating, LocalFlow reads the text around your cursor (about 1,500 characters before and 400 after) and picks out names and terms: CamelCase, ACRONYMS, capitalized words mid-sentence, and words with digits. Up to 12 are hinted to Whisper and the AI for that one dictation. In testing, "Please ask Shayaan to fix the Kubectl config" went from "Cheyan… kubektool" to correct, and unrelated hints changed nothing. The text is read locally and never stored.
 
 **Vocabulary suggestions.** With **Learn from my corrections** on, LocalFlow reads the text field you dictated into once more, 20 seconds after pasting. If you fixed the spelling of a name or term there (for example "core learning" → "CoreLearnly"), it appears under *Suggested from your corrections* with **Add** and **Dismiss** buttons. Ordinary edits ("Monday" → "Tuesday", "their" → "there") are ignored. Only that one field is read, it never leaves your Mac, and only the suggested word is kept. Apps that don't expose their text to Accessibility (some Electron apps) are skipped.
 
@@ -225,6 +236,7 @@ For module boundaries, the threading model and design decisions, see **[docs/ARC
 ## Privacy
 
 - **Audio** is processed on your Mac and never sent anywhere. The audio of your last 20 dictations is saved for playback (see `Recordings/` below, and **Keep audio** to turn it off).
+- **Voice editing** reads the selected text when you use the edit key. **Screen context** reads the text around the cursor when you start dictating, keeps only the extracted names for that dictation, and stores nothing. Both can be turned off in Settings › General.
 - **Learning from corrections** reads only the text field you just dictated into, once, 20 seconds after pasting, and keeps only the suggested word. Turn it off in Settings › Vocabulary.
 - **Network access:**
   1. A one-time model download from Hugging Face (`argmaxinc/whisperkit-coreml`) when you first use a model.

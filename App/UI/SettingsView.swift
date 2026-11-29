@@ -64,6 +64,42 @@ private struct GeneralSettings: View {
                 Toggle("Add a space after each insertion", isOn: model.binding(\.appendTrailingSpace))
             }
 
+            Section {
+                Toggle("Edit selected text by voice", isOn: model.binding(\.voiceEditingEnabled))
+                if model.settings.voiceEditingEnabled {
+                    Picker("Hold to edit", selection: model.binding(\.editHotkey)) {
+                        ForEach(HotkeyTrigger.allCases.filter { $0 != model.settings.hotkey }) { Text($0.displayName).tag($0) }
+                    }
+                    if model.settings.editHotkey == model.settings.hotkey {
+                        Label("This is also your dictation key. Pick a different one.", systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                Text("Select text in any app, hold \(model.settings.editHotkey.shortName) and say what to change: “make it shorter”, “change Friday to Monday”, “make it more formal”, “turn this into bullet points”, “translate to Hindi”. The selection is replaced with the result. Uses your Ollama model from AI Cleanup (\(model.settings.cleanup.model)).")
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Voice editing")
+            }
+
+            Section {
+                Picker("Translate dictation to", selection: model.binding(\.translateTo)) {
+                    Text("Off (keep the language I speak)").tag(String?.none)
+                    ForEach(TranslationLanguage.all, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+                Text("Speak in one language, paste in another. Set **Language** above to the language you speak (or Auto-detect). Translation runs on your Ollama model and also removes fillers. It adds about 0.3–2 s, and quality is best for major languages. Translations into Hindi can have spelling slips on 7B models.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Translation")
+            }
+
+            Section {
+                Toggle("Use text on screen to spell names and terms", isOn: model.binding(\.useScreenContext))
+                Text("When you start dictating, LocalFlow reads the text around your cursor and picks out names and terms (like Shayaan, CoreLearnly or API) so Whisper and the AI spell them the same way. It's read locally, used for that one dictation, and never stored.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Context")
+            }
+
             Section("System") {
                 Toggle("Launch LocalFlow at login", isOn: Binding(
                     get: { model.launchAtLogin },
@@ -505,6 +541,10 @@ private struct HistoryRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
+            if record.mode == "edit" {
+                Label("Edit: “\(record.rawText)”", systemImage: "pencil")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             Text(record.text).textSelection(.enabled)
 
             if let problem = record.pasteError ?? record.cleanupFailure {
@@ -595,11 +635,17 @@ private struct CompareView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            labeled("Original (Whisper)") { Text(record.rawText).textSelection(.enabled) }
-            if let pre = record.preCleanupText, pre != record.rawText {
-                labeled("Before AI cleanup") { Text(pre).textSelection(.enabled) }
+            if record.mode == "edit", let source = record.sourceText {
+                labeled("Instruction (Whisper)") { Text(record.rawText).textSelection(.enabled) }
+                labeled("Selected text") { Text(source).textSelection(.enabled) }
+                labeled("Changes") { Text(diff(from: source, to: record.text)) }
+            } else {
+                labeled("Original (Whisper)") { Text(record.rawText).textSelection(.enabled) }
+                if let pre = record.preCleanupText, pre != record.rawText {
+                    labeled("Before AI cleanup or translation") { Text(pre).textSelection(.enabled) }
+                }
+                labeled("Changes") { Text(diff(from: record.rawText, to: record.text)) }
             }
-            labeled("Changes") { Text(diff(from: record.rawText, to: record.text)) }
             if let timing = record.timing {
                 labeled("Timing") {
                     HStack(spacing: 10) {

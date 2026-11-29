@@ -44,9 +44,13 @@ actor WhisperKitTranscriber: Transcribing {
         whisperKit = nil
     }
 
-    func transcribe(_ samples: [Float]) async throws -> String {
+    func transcribe(_ samples: [Float], hints: [String]) async throws -> String {
         guard let whisperKit else { throw TranscriberError.notLoaded }
-        let results = try await whisperKit.transcribe(audioArray: samples, decodeOptions: decodingOptions())
+        var options = decodingOptions()
+        if !hints.isEmpty, let tokens = promptTokens(hints: hints) {
+            options.promptTokens = tokens
+        }
+        let results = try await whisperKit.transcribe(audioArray: samples, decodeOptions: options)
         return results
             .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -56,6 +60,21 @@ actor WhisperKitTranscriber: Transcribing {
     /// Loads an audio file as 16 kHz mono samples (diagnostics only).
     func loadAudio(path: String) throws -> [Float] {
         try AudioProcessor.loadAudioAsFloatArray(fromPath: path)
+    }
+
+    /// Screen terms first (most relevant to this dictation), then the vocabulary glossary, kept short:
+    /// long prompts can make Whisper drift or insert prompt words.
+    private func promptTokens(hints: [String]) -> [Int]? {
+        guard let tokenizer = whisperKit?.tokenizer else { return nil }
+        var text = hints.joined(separator: ", ")
+        if let promptText { text += ", " + promptText }
+        if text.count > 300 {
+            text = String(text.prefix(300))
+            if let comma = text.lastIndex(of: ",") { text = String(text[..<comma]) }
+        }
+        let begin = tokenizer.specialTokens.specialTokenBegin
+        let tokens = tokenizer.encode(text: " " + text).filter { $0 < begin }
+        return tokens.isEmpty ? nil : tokens
     }
 
     private func updatePromptTokens() {

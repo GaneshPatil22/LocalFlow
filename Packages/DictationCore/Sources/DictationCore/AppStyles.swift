@@ -68,12 +68,21 @@ public struct DictationContext: Sendable, Equatable {
     public var appName: String?
     public var category: AppCategory
     public var style: WritingStyle
+    /// Names and terms found in the text around the cursor (see `ScreenContext`).
+    public var screenTerms: [String]
 
-    public init(bundleID: String? = nil, appName: String? = nil, category: AppCategory = .other, style: WritingStyle = .formal) {
+    public init(
+        bundleID: String? = nil,
+        appName: String? = nil,
+        category: AppCategory = .other,
+        style: WritingStyle = .formal,
+        screenTerms: [String] = []
+    ) {
         self.bundleID = bundleID
         self.appName = appName
         self.category = category
         self.style = style
+        self.screenTerms = screenTerms
     }
 }
 

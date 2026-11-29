@@ -111,6 +111,11 @@ Whisper decodes 30-second windows. WhisperKit's default cuts the audio blindly e
 ### App-aware text: context, styles, snippets
 When the hotkey is released, `DictationController.contextProvider` captures the frontmost app. `StyleSettings` maps it to an `AppCategory` (a built-in table of bundle IDs plus user overrides) and a `WritingStyle`. The LLM gets a per-category formatting rule and examples (emails: greeting line and paragraphs; notes: bullet lists; chat: compact), and `StyleTransformer` then applies the style deterministically (Casual drops the final period; Very casual lowercases everything except vocabulary terms, acronyms and links). `SnippetExpander` runs last. `RepetitionFilter` collapses stutters before the LLM, with an allowlist for deliberate repeats ("had had").
 
+### Voice editing, translation and screen context
+- **Voice editing:** a second modifier key puts `DictationController` in `.edit` mode. The speech becomes an instruction (`refineInstruction`: filters and vocabulary only). `SelectionReading` gets the selection: AX `kAXSelectedTextAttribute`, or ⌘C with the clipboard restored, but never when AX reports an empty selection, because editors copy the whole line on ⌘C. `TextEditing` (`OllamaCleaner.edit`) applies it, and the result is pasted over the selection.
+- **Translation:** one `edit` call ("translate to X and drop filler words") replaces the cleanup call, so translating doesn't double the latency.
+- **Screen context:** `ScreenContext.terms` keeps only unusual-looking words near the cursor. A broad context prompt makes Whisper insert words that weren't said; short, specific terms don't (verified with `--hints`).
+
 ### Learning vocabulary from corrections
 `CorrectionWatcher` snapshots the focused element's `AXValue` 0.5 s after pasting and again 20 s later. `CorrectionLearner` only considers edits confined to the pasted text, diffs it case-sensitively, and keeps 1–3-word replacements that look like spelling, casing or spacing fixes of a name or term (close edit distance plus a capital or digit). Results are suggestions the user accepts; dismissals are remembered.
 
