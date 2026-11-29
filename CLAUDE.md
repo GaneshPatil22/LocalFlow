@@ -37,7 +37,9 @@ A fully local, Wispr Flow–style dictation app for macOS (Apple Silicon). The u
 - Tests use Swift Testing (`@Test`, `#expect`). Inject fakes through the protocols and time through `now:`. Test new Core logic before wiring it into `App/`.
 - User-facing error strings come from `LocalizedError.errorDescription` and should say what to do next.
 - Privacy: the only network access is the one-time WhisperKit model download (Hugging Face) and the user's localhost Ollama. Don't add analytics, telemetry or update checks.
-- Changes to the Ollama prompt (`OllamaCleaner.systemPrompt` and `examples`) must be re-checked with `make test-live` and a few real samples, including a question and a Hinglish line. The model must clean questions, never answer them.
+- Changes to the Ollama prompt (`OllamaCleaner.systemPrompt`, `formattingHint`, `examples`, `categoryExamples`) must be re-checked with `make test-live` (defaults to `qwen2.5:7b`; `LOCALFLOW_OLLAMA_MODEL=qwen2.5:3b make test-live` for others) and a few real samples, including a question and a Hinglish line. The model must clean questions, never answer them. 3B can't do self-corrections or formatting; don't tune for it.
+- The refiner order matters: filters → transliterate → vocabulary → repeats → LLM (with the app's `DictationContext`) → vocabulary → style → snippets. Styles come after the LLM so they work without it; snippets come last so styles never lowercase an expansion.
+- Voice processing (`noiseSuppression`) takes ~1.2 s to enable, so `AudioRecorder` enables it when the engine is built, never on key press. It reports 9 identical channels; the converter takes channel 0.
 
 ## Gotchas
 - **TCC is keyed to the code signature.** Signing comes from `Config/Signing.xcconfig`, which defaults to ad-hoc, plus the gitignored `Config/Signing.local.xcconfig` holding the personal Apple Development team. **Never commit a team ID.** Changing the signing identity invalidates the grants; recover with `make reset-permissions` and re-grant.

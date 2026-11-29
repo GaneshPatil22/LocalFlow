@@ -16,11 +16,16 @@ LocalFlow is a free, fully local dictation app for macOS, in the spirit of Wispr
 | ⚡ **Fast** | The model stays loaded in memory, and a short sentence is typically ready in well under a second on M-series chips. |
 | 📋 **Clipboard-safe** | Your clipboard is saved before pasting and restored right after. Clipboard managers ignore the temporary entry. |
 | 📖 **Custom vocabulary** | Teach it your words (SwiftUI, Xcode, CoreLearnly, Swift Pune, Kubernetes…). It fixes spacing and casing automatically: "core learnly" → **CoreLearnly**. |
-| ✨ **AI cleanup (optional)** | A small local LLM removes "um/uh/you know" and fixes punctuation and casing. If Ollama isn't running, the raw transcript is pasted instead. |
+| ✨ **AI cleanup (optional)** | A local LLM removes "um/uh/you know", applies your spoken corrections ("Friday, no wait, Monday" → "Monday"), fixes punctuation, and formats for the app: emails get a greeting line and paragraphs, notes get bullet lists. If Ollama isn't running, the uncleaned text is pasted instead. |
+| 🎨 **Styles per app** | Formal, Casual (no final period) or Very casual (all lowercase), chosen per kind of app: email, work chat, personal messages, notes, code. Apps are recognized automatically, and you can reassign any of them. |
+| ⚡ **Snippets** | Say a shortcut ("my linkedin") and LocalFlow pastes the saved text, inside a sentence or on its own. |
+| 🧠 **Learns your words** | Fix a name after it's pasted and LocalFlow suggests adding it to your vocabulary. You can also add words straight from History. Stutters like "the the" are removed without any AI. |
+| 🔇 **Noise reduction** | Optional Apple voice processing (the same as FaceTime) for noisy rooms and quiet speakers. |
 | 🌏 **English, Hindi, Hinglish** | English by default. Hindi in Devanagari, or Hinglish in Roman script (experimental). |
 | 🕘 **History and dictation log** | Original (Whisper) vs final text with removed and added words highlighted, playback of what you actually said, and how long each dictation took. Latency stats and a JSON export for tuning. Stored only on your Mac. |
 | 🔄 **In-app updates** | New versions are announced with a notification, and one click installs them. Updates are verified with LocalFlow's signing key. |
 | 🧭 **Guided setup** | A first-run guide checks Microphone, Accessibility and hotkey access, and tells you exactly what to fix. |
+| 📊 **Usage stats** | Words today, this week and all time, your speaking speed, and the time saved compared with typing. |
 | 🚀 **Launch at login**, sound cues, live mic level meter, Esc to cancel, microphone picker, multiple model sizes | |
 
 ---
@@ -111,7 +116,7 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 
 ## Settings
 
-**General.** Hotkey (Right Option or Fn/🌐), language, microphone, sound cues, trailing space, launch at login, permission status, automatic update checks and the current version.
+**General.** Hotkey (Right Option or Fn/🌐), language, microphone, noise reduction, sound cues, trailing space, launch at login, permission status, automatic update checks and the current version.
 
 **Model.** Choose and download Whisper models:
 
@@ -125,11 +130,19 @@ Then turn on **Settings › General › Launch LocalFlow at login** so it's alwa
 
 **Vocabulary.** Add your terms. Spacing and casing variants are fixed automatically (`swift ui`, `Swift-UI`, `swiftui` → `SwiftUI`). Add **aliases** for other mis-hearings (for example `core learning app` → `CoreLearnly`). Terms can also be hinted to Whisper as a glossary prompt. The *Try it* box shows the result live.
 
-**AI Cleanup.** Toggle, model, endpoint, timeout, a connection check, and a *Run Cleanup* box to test with sample text.
+**Vocabulary suggestions.** With **Learn from my corrections** on, LocalFlow reads the text field you dictated into once more, 20 seconds after pasting. If you fixed the spelling of a name or term there (for example "core learning" → "CoreLearnly"), it appears under *Suggested from your corrections* with **Add** and **Dismiss** buttons. Ordinary edits ("Monday" → "Tuesday", "their" → "there") are ignored. Only that one field is read, it never leaves your Mac, and only the suggested word is kept. Apps that don't expose their text to Accessibility (some Electron apps) are skipped.
+
+**Snippets.** Spoken shortcut → saved text (URLs, addresses, email signatures, bios). Matching ignores capitalization and punctuation, so "My LinkedIn." pastes just the URL.
+
+**Styles.** A style for each kind of app (email, work chat, personal messages, notes and documents, code and terminal, everything else), plus a list of the apps you've dictated into so you can move one to another group (for example a browser you mainly use for Gmail).
+
+**AI Cleanup.** "Remove repeated words" (no AI needed), the cleanup toggle, model (with a picker of installed models), endpoint, timeout, a connection check, and a *Run Cleanup* box that can pretend the text is going into an email, chat, notes and so on.
 
 **History.**
 - Latency stats across your dictation log: median, p90 and slowest time from key release to paste, plus per-stage medians for Whisper, AI cleanup and paste, and the cleanup failure rate.
 - Each recent dictation shows the target app, the total time (orange if over 1.5 s) and a **Compare** view: the original Whisper text, the text before AI cleanup, and a word diff (removed in red strikethrough, added in green) with a timing breakdown.
+- Usage stats: words today, over the last 7 days and all time, speaking speed, and time saved compared with typing at 40 wpm.
+- **Add Word…** on any dictation teaches LocalFlow the right spelling of a word in it.
 - **Export Log…** saves everything as JSON, which is useful for spotting where cleanup removes too much or where the lag comes from. **Keep log** turns logging off.
 
 ---
@@ -144,7 +157,7 @@ Use **Settings › General › Uninstall LocalFlow…**. Dragging the app to the
 | **Speech models** | Removed by default, which frees the most space |
 | **Transcript history** | Kept by default |
 | **Settings and vocabulary** | Kept by default, so a reinstall picks up where you left off |
-| **Ollama cleanup model** | Optional (e.g. `qwen2.5:3b`, ~2 GB). Only offered if Ollama has it. |
+| **Ollama cleanup model** | Optional (e.g. `qwen2.5:7b`, ~4.7 GB). Only offered if Ollama has it. |
 
 Use **Keep My Data** or **Remove Everything** to set all the checkboxes at once. Ollama itself is never removed, because other apps may use it. To remove it, drag Ollama to the Trash or run `brew uninstall ollama`.
 
@@ -153,17 +166,19 @@ Use **Keep My Data** or **Remove Everything** to set all the checkboxes at once.
 ```bash
 brew install ollama          # or download the app from ollama.com
 ollama serve                 # skip if the Ollama app is running
-ollama pull qwen2.5:3b       # small, fast, good at this task (~2 GB)
+ollama pull qwen2.5:7b       # recommended (~4.7 GB): corrections + formatting
+# or: ollama pull qwen2.5:3b # faster and lighter (~2 GB), but only removes fillers reliably
 ```
 
 Then turn on **Settings › AI Cleanup** (or the menu toggle) and click **Check Connection**.
 
-- **Latency:** about 150–300 ms per sentence on an M2 Max once the model is warm. LocalFlow warms it up when you enable cleanup and asks Ollama to keep it loaded for 30 minutes.
-- **What it changes:** it removes fillers (um, uh, "you know"…), fixes punctuation, casing and sentence breaks, and keeps your vocabulary spelled right.
-- **What it won't do:** rephrase, summarize, translate, or *answer* what you dictated. Dictating "what is the capital of France" pastes the question, not "Paris". The prompt is tuned against `qwen2.5:3b` with examples, and a guard rejects output that changes the length too much.
-- **Fallback:** if Ollama is off, slow (past the timeout, 3 s by default), returns an error or misbehaves, the **raw transcript is pasted**. Dictation never breaks because of cleanup.
+- **Latency (M2 Max, model warm):** `qwen2.5:7b` takes about 0.2–0.5 s for a sentence and 1–2 s for a long paragraph; `qwen2.5:3b` is roughly twice as fast. LocalFlow warms the model up when you enable cleanup and asks Ollama to keep it loaded for 30 minutes (about 5 GB of memory for 7B, 2 GB for 3B).
+- **What it changes:** it removes fillers (um, uh, "you know"…) and stutters, applies spoken self-corrections ("send it to John, no sorry, to Sarah" → "Send it to Sarah."), fixes punctuation, casing and sentence breaks, and keeps your vocabulary spelled right.
+- **Formatting by app:** in email apps, a greeting goes on its own line, the body is split into paragraphs, and the sign-off gets its own line. In notes and documents, spoken lists ("first…, second…") become bullet lists. Chat stays compact. Code editors and terminals get no extra formatting.
+- **What it won't do:** rephrase, summarize, translate, or *answer* what you dictated. Dictating "what is the capital of France" pastes the question, not "Paris". The prompt is tuned against `qwen2.5:7b` with examples, and a guard rejects output that changes the length too much.
+- **Fallback:** if Ollama is off, slow (past the timeout, 3 s by default, plus extra time for long dictations), returns an error or misbehaves, the **uncleaned text is pasted**. Dictation never breaks because of cleanup.
 
-Any Ollama chat model works (`llama3.2:3b`, `gemma3:4b`, …). Larger models are slower; 3–4B is the sweet spot.
+Any Ollama chat model works. 3B models only handle fillers and punctuation reliably; corrections and formatting need about 7B or larger.
 
 ---
 
@@ -209,7 +224,8 @@ For module boundaries, the threading model and design decisions, see **[docs/ARC
 
 ## Privacy
 
-- **Audio** is processed in memory and never written to disk or sent anywhere.
+- **Audio** is processed on your Mac and never sent anywhere. The audio of your last 20 dictations is saved for playback (see `Recordings/` below, and **Keep audio** to turn it off).
+- **Learning from corrections** reads only the text field you just dictated into, once, 20 seconds after pasting, and keeps only the suggested word. Turn it off in Settings › Vocabulary.
 - **Network access:**
   1. A one-time model download from Hugging Face (`argmaxinc/whisperkit-coreml`) when you first use a model.
   2. Your **local** Ollama at `127.0.0.1:11434`, only if AI cleanup is enabled.
@@ -236,7 +252,8 @@ For module boundaries, the threading model and design decisions, see **[docs/ARC
 | **"Password field" error in a normal text field** | Click into the field again and retry. LocalFlow only refuses when the focused element reports itself as a secure text field. |
 | **Fn/🌐 opens the emoji picker** | System Settings › Keyboard › "Press 🌐 key to" › **Do Nothing**. |
 | **Model stuck on "loading"** | The first load compiles the model for your chip, which takes a few minutes. Later launches are quick. If it fails, use **Retry** in the menu or Settings › Model. |
-| **AI cleanup does nothing** | Settings › AI Cleanup › **Check Connection**. Start Ollama (`ollama serve`) and `ollama pull qwen2.5:3b`. |
+| **AI cleanup does nothing** | Settings › AI Cleanup › **Check Connection**. Start Ollama (`ollama serve`) and `ollama pull qwen2.5:7b`. |
+| **Corrections or formatting aren't applied** | You're probably on `qwen2.5:3b`. Switch to `qwen2.5:7b` in Settings › AI Cleanup. |
 | **Wrong words for names and jargon** | Add them in **Settings › Vocabulary**, with aliases for the specific mis-hearings. |
 | **Pasted with wrong characters on a non-QWERTY layout** | ⌘V is sent as the ANSI "V" key code; layouts like Dvorak may need a code change (see `PasteInserter.swift`). |
 

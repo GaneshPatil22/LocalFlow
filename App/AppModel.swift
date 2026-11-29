@@ -46,6 +46,7 @@ final class AppModel {
     /// The recording currently loaded for playback, and whether it's paused.
     private(set) var playback: (id: UUID, paused: Bool)?
     @ObservationIgnored private let transcriber = WhisperKitTranscriber()
+    @ObservationIgnored private let correctionWatcher = CorrectionWatcher()
     @ObservationIgnored private let recorder = AudioRecorder()
     @ObservationIgnored private let inserter = ClipboardInserter(pasteboard: SystemPasteboard(), sendPaste: KeyboardPaster.sendCommandV)
     @ObservationIgnored private let hotkeyMonitor: HotkeyMonitor
@@ -85,6 +86,9 @@ final class AppModel {
                 print("AUDIO: \(String(format: "%.1f", Double(samples.count) / 16_000)) s, transcribed in \(String(format: "%.2f", seconds)) s")
                 print("RAW: \(raw)")
                 print("TEXT: \(refined?.text ?? "<filtered>")")
+                if let refined, refined.preCleanupText != nil {
+                    print("CLEANUP: \(refined.cleanedByLLM ? "applied" : "skipped: \(refined.cleanupFailure ?? "?")") in \(String(format: "%.2f", refined.cleanupSeconds ?? 0)) s")
+                }
                 exit(0)
             } catch {
                 print("Error: \(error.localizedDescription)")
@@ -104,6 +108,11 @@ final class AppModel {
         dictation.onPhaseChange = { [weak self] phase in self?.phaseChanged(phase) }
         dictation.onTranscript = { [weak self] record in self?.record(record) }
         dictation.onTranscriptAudio = { [weak self] id, samples in self?.pendingAudio = (id, samples) }
+        dictation.contextProvider = { [weak self] in
+            let app = NSWorkspace.shared.frontmostApplication
+            return self?.settings.styles.context(bundleID: app?.bundleIdentifier, appName: app?.localizedName) ?? DictationContext()
+        }
+        correctionWatcher.onCorrections = { [weak self] corrections in self?.learn(corrections) }
         savedRecordings = Set(history.records.map(\.id).filter(recordingStore.exists))
         dictation.readinessCheck = { [modelManager] in
             modelManager.state == .ready ? nil : "Whisper model isn't ready yet (\(modelManager.state.shortDescription))."
@@ -147,6 +156,8 @@ final class AppModel {
     private func apply(previous: AppSettings?) {
         hotkeyMonitor.trigger = settings.hotkey
         recorder.preferredDeviceUID = settings.inputDeviceUID
+        recorder.noiseSuppression = settings.noiseSuppression
+        if !settings.learnFromCorrections { correctionWatcher.cancel() }
         dictation.refiner = makeRefiner()
         if previous?.keepRecordings == true, !settings.keepRecordings {
             recordingStore.clear()
@@ -175,7 +186,10 @@ final class AppModel {
                 appendTrailingSpace: settings.appendTrailingSpace,
                 vocabulary: CustomVocabulary(entries: settings.vocabulary),
                 transliterateToLatin: settings.languageMode.transliteratesToLatin,
-                cleanupEnabled: cleanup.enabled
+                cleanupEnabled: cleanup.enabled,
+                removeRepeatedWords: settings.removeRepeatedWords,
+                applyStyles: true,
+                snippets: settings.snippets
             ),
             cleaner: cleanup.enabled ? try? OllamaCleaner(settings: cleanup) : nil
         )
@@ -206,14 +220,15 @@ final class AppModel {
     }
 
     /// Runs the full refinement pipeline on sample text, for the Settings "try it" box.
-    func previewRefinement(of text: String, useCleanup: Bool) async -> (text: String, note: String) {
+    func previewRefinement(of text: String, useCleanup: Bool, category: AppCategory = .other) async -> (text: String, note: String) {
         var refiner = makeRefiner()
         refiner.options.cleanupEnabled = useCleanup
         refiner.options.appendTrailingSpace = false
         if useCleanup, refiner.cleaner == nil { refiner.cleaner = try? OllamaCleaner(settings: settings.cleanup) }
 
         let start = ContinuousClock.now
-        guard let refined = await refiner.refine(text) else { return ("", "Nothing to insert (empty or filtered).") }
+        let context = DictationContext(category: category, style: settings.styles.style(for: category))
+        guard let refined = await refiner.refine(text, context: context) else { return ("", "Nothing to insert (empty or filtered).") }
         let elapsed = ContinuousClock.now - start
         let millis = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
         let note: String
@@ -231,7 +246,7 @@ final class AppModel {
 
     private func record(_ record: TranscriptRecord) {
         var record = record
-        record.targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        if record.targetApp == nil { record.targetApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
         record.modelVariant = modelManager.loadedVariant ?? settings.modelVariant
         record.languageMode = settings.languageMode.rawValue
         record.cleanupModel = settings.cleanup.enabled ? settings.cleanup.model : nil
@@ -239,6 +254,9 @@ final class AppModel {
         history.add(record)
         try? historyStore.save(history)
         saveRecording(for: record.id)
+        if settings.learnFromCorrections, record.pasteError == nil {
+            correctionWatcher.watch(pasted: record.text)
+        }
 
         guard settings.keepDictationLog else { return }
         log.append(record)
@@ -307,6 +325,58 @@ final class AppModel {
     }
 
     var latencyStats: LatencyStats? { LatencyStats(log) }
+    var usageStats: UsageStats? { UsageStats(log.isEmpty ? history.records : log) }
+
+    // MARK: - Vocabulary learning
+
+    private func learn(_ corrections: [Correction]) {
+        update { settings in
+            settings.vocabularySuggestions = CorrectionLearner.merge(
+                corrections,
+                into: settings.vocabularySuggestions,
+                vocabulary: settings.vocabulary,
+                dismissed: Set(settings.dismissedSuggestions)
+            )
+        }
+    }
+
+    /// Adds `term` to the vocabulary, with `heardAs` as an alias (merged into an existing entry if there is one).
+    func addVocabulary(term: String, heardAs: String?) {
+        let term = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alias = heardAs?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !term.isEmpty else { return }
+        update { settings in
+            if let index = settings.vocabulary.firstIndex(where: { $0.term.caseInsensitiveCompare(term) == .orderedSame }) {
+                if !alias.isEmpty, !settings.vocabulary[index].aliases.contains(where: { $0.caseInsensitiveCompare(alias) == .orderedSame }) {
+                    settings.vocabulary[index].aliases.append(alias)
+                }
+            } else {
+                settings.vocabulary.append(VocabularyEntry(term: term, aliases: alias.isEmpty || alias.caseInsensitiveCompare(term) == .orderedSame ? [] : [alias]))
+            }
+            settings.vocabularySuggestions.removeAll { $0.term.caseInsensitiveCompare(term) == .orderedSame }
+        }
+    }
+
+    func accept(_ suggestion: VocabularySuggestion) {
+        addVocabulary(term: suggestion.term, heardAs: suggestion.heardAs)
+    }
+
+    func dismiss(_ suggestion: VocabularySuggestion) {
+        update { settings in
+            settings.vocabularySuggestions.removeAll { $0.id == suggestion.id }
+            settings.dismissedSuggestions = Array((settings.dismissedSuggestions + [suggestion.id]).suffix(500))
+        }
+    }
+
+    /// Recently used apps (from history and the log) for the Styles tab's per-app list.
+    var recentApps: [String] {
+        var seen: [String] = []
+        for record in (history.records + log.reversed()) {
+            if let app = record.targetApp, !seen.contains(app) { seen.append(app) }
+            if seen.count >= 25 { break }
+        }
+        return seen
+    }
 
     func exportLog() {
         let panel = NSSavePanel()
@@ -430,7 +500,7 @@ final class AppModel {
     // MARK: - Windows
 
     func showSettings() {
-        windows.show(id: "settings", title: "LocalFlow Settings", size: CGSize(width: 680, height: 560)) {
+        windows.show(id: "settings", title: "LocalFlow Settings", size: CGSize(width: 780, height: 600)) {
             SettingsView(model: self)
         }
     }

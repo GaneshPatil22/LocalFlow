@@ -108,6 +108,12 @@ Setting `AXValue` or `AXSelectedText` works in some apps and silently fails in E
 
 Whisper decodes 30-second windows. WhisperKit's default cuts the audio blindly every 30 s, so a word straddling the boundary can be lost. LocalFlow sets `chunkingStrategy: .vad`: recordings over 30 s are split at quiet points (energy VAD), and the chunks are decoded in parallel (`concurrentWorkerCount: 4`), which is also faster. The audio of recent dictations is saved (`RecordingStore`, pruned to history), and `LocalFlow --transcribe-file <wav>` runs the exact dictation path on a file, so a bad transcript can be reproduced.
 
+### App-aware text: context, styles, snippets
+When the hotkey is released, `DictationController.contextProvider` captures the frontmost app. `StyleSettings` maps it to an `AppCategory` (a built-in table of bundle IDs plus user overrides) and a `WritingStyle`. The LLM gets a per-category formatting rule and examples (emails: greeting line and paragraphs; notes: bullet lists; chat: compact), and `StyleTransformer` then applies the style deterministically (Casual drops the final period; Very casual lowercases everything except vocabulary terms, acronyms and links). `SnippetExpander` runs last. `RepetitionFilter` collapses stutters before the LLM, with an allowlist for deliberate repeats ("had had").
+
+### Learning vocabulary from corrections
+`CorrectionWatcher` snapshots the focused element's `AXValue` 0.5 s after pasting and again 20 s later. `CorrectionLearner` only considers edits confined to the pasted text, diffs it case-sensitively, and keeps 1–3-word replacements that look like spelling, casing or spacing fixes of a name or term (close edit distance plus a capital or digit). Results are suggestions the user accepts; dismissals are remembered.
+
 ### Secure input detection
 `IsSecureEventInputEnabled()` is system-wide, and `loginwindow` often leaves it stuck on after unlock, which blocked pasting everywhere in early testing. LocalFlow instead asks Accessibility whether the **focused element** is an `AXSecureTextField`.
 

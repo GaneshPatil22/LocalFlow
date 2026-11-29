@@ -5,17 +5,26 @@ public struct RefinementOptions: Sendable, Equatable {
     public var vocabulary: CustomVocabulary
     public var transliterateToLatin: Bool
     public var cleanupEnabled: Bool
+    public var removeRepeatedWords: Bool
+    public var applyStyles: Bool
+    public var snippets: [Snippet]
 
     public init(
         appendTrailingSpace: Bool = true,
         vocabulary: CustomVocabulary = CustomVocabulary(entries: []),
         transliterateToLatin: Bool = false,
-        cleanupEnabled: Bool = false
+        cleanupEnabled: Bool = false,
+        removeRepeatedWords: Bool = false,
+        applyStyles: Bool = false,
+        snippets: [Snippet] = []
     ) {
         self.appendTrailingSpace = appendTrailingSpace
         self.vocabulary = vocabulary
         self.transliterateToLatin = transliterateToLatin
         self.cleanupEnabled = cleanupEnabled
+        self.removeRepeatedWords = removeRepeatedWords
+        self.applyStyles = applyStyles
+        self.snippets = snippets
     }
 }
 
@@ -30,9 +39,12 @@ public struct RefinedTranscript: Sendable, Equatable {
     public var cleanupFailure: String?
     /// Time spent in the LLM pass (nil if it didn't run).
     public var cleanupSeconds: Double?
+    /// Whether a writing style was applied (so it can be logged).
+    public var styleApplied = false
 }
 
-/// raw Whisper text → filter hallucinations → (transliterate) → vocabulary → (LLM cleanup, with fallback) → vocabulary.
+/// raw Whisper text → filter hallucinations → (transliterate) → vocabulary → repeats → (LLM cleanup, with fallback)
+/// → vocabulary → style → snippets.
 public struct TranscriptRefiner: Sendable {
     public var options: RefinementOptions
     public var cleaner: (any TranscriptCleaning)?
@@ -43,13 +55,16 @@ public struct TranscriptRefiner: Sendable {
         self.cleaner = cleaner
     }
 
-    public func refine(_ raw: String) async -> RefinedTranscript? {
+    public func refine(_ raw: String, context: DictationContext = DictationContext()) async -> RefinedTranscript? {
         guard var text = postProcessor.process(raw) else { return nil }
 
         if options.transliterateToLatin {
             text = Transliteration.toLatin(text)
         }
         text = options.vocabulary.apply(to: text)
+        if options.removeRepeatedWords {
+            text = RepetitionFilter.apply(to: text)
+        }
 
         var cleanedByLLM = false
         var cleanupFailure: String?
@@ -63,7 +78,7 @@ public struct TranscriptRefiner: Sendable {
                 cleanupSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
             }
             do {
-                let cleaned = try await cleaner.clean(text, glossary: options.vocabulary.terms)
+                let cleaned = try await cleaner.clean(text, glossary: options.vocabulary.terms, context: context)
                 // Re-apply: small models sometimes "fix" CoreLearnly into Core Learnly.
                 text = options.vocabulary.apply(to: cleaned)
                 cleanedByLLM = true
@@ -72,10 +87,17 @@ public struct TranscriptRefiner: Sendable {
             }
         }
 
-        if options.appendTrailingSpace { text += " " }
+        if options.applyStyles {
+            text = StyleTransformer.apply(context.style, to: text, protectedTerms: options.vocabulary.terms)
+        }
+        if !options.snippets.isEmpty {
+            text = SnippetExpander.apply(options.snippets, to: text)
+        }
+        if options.appendTrailingSpace, !text.hasSuffix("\n") { text += " " }
         return RefinedTranscript(
             raw: raw, text: text, preCleanupText: preCleanupText,
-            cleanedByLLM: cleanedByLLM, cleanupFailure: cleanupFailure, cleanupSeconds: cleanupSeconds
+            cleanedByLLM: cleanedByLLM, cleanupFailure: cleanupFailure, cleanupSeconds: cleanupSeconds,
+            styleApplied: options.applyStyles
         )
     }
 }

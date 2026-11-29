@@ -46,6 +46,9 @@ public struct TranscriptRecord: Codable, Equatable, Sendable, Identifiable {
     public var modelVariant: String?
     public var languageMode: String?
     public var cleanupModel: String?
+    /// App category the text went into (`AppCategory` raw value) and the writing style applied.
+    public var appCategory: String?
+    public var style: String?
 
     public init(
         id: UUID = UUID(),
@@ -81,7 +84,7 @@ public struct TranscriptRecord: Codable, Equatable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, date, text, rawText, preCleanupText, cleanedByLLM, cleanupFailure, pasteError
-        case durationSeconds, timing, targetApp, modelVariant, languageMode, cleanupModel
+        case durationSeconds, timing, targetApp, modelVariant, languageMode, cleanupModel, appCategory, style
     }
 
     /// Tolerant decoding so history written by older versions still loads.
@@ -101,6 +104,8 @@ public struct TranscriptRecord: Codable, Equatable, Sendable, Identifiable {
         modelVariant = c.value(.modelVariant, default: nil)
         languageMode = c.value(.languageMode, default: nil)
         cleanupModel = c.value(.cleanupModel, default: nil)
+        appCategory = c.value(.appCategory, default: nil)
+        style = c.value(.style, default: nil)
     }
 }
 

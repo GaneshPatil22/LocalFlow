@@ -100,3 +100,41 @@ public struct LatencyStats: Equatable, Sendable {
         return sorted[min(max(rank, 1), sorted.count) - 1]
     }
 }
+
+/// How much you dictate, how fast you speak, and the time saved versus typing.
+public struct UsageStats: Equatable, Sendable {
+    /// Typical typing speed used for the "time saved" estimate.
+    public static let defaultTypingWPM = 40.0
+
+    public var dictations: Int
+    public var totalWords: Int
+    public var wordsToday: Int
+    public var wordsThisWeek: Int
+    /// Words per minute while speaking (final words ÷ audio length).
+    public var speakingWPM: Int
+    /// Typing time for the same words minus the time spent speaking and waiting, in minutes.
+    public var minutesSaved: Int
+
+    public init?(
+        _ records: [TranscriptRecord],
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        typingWPM: Double = UsageStats.defaultTypingWPM
+    ) {
+        guard !records.isEmpty else { return nil }
+        func words(_ record: TranscriptRecord) -> Int {
+            record.text.split(whereSeparator: \.isWhitespace).count
+        }
+        dictations = records.count
+        totalWords = records.reduce(0) { $0 + words($1) }
+        wordsToday = records.filter { calendar.isDate($0.date, inSameDayAs: now) }.reduce(0) { $0 + words($1) }
+        let weekAgo = calendar.date(byAdding: .day, value: -7, to: now) ?? now
+        wordsThisWeek = records.filter { $0.date > weekAgo }.reduce(0) { $0 + words($1) }
+
+        let audioMinutes = records.reduce(0) { $0 + $1.durationSeconds } / 60
+        speakingWPM = audioMinutes > 0 ? Int((Double(totalWords) / audioMinutes).rounded()) : 0
+        let waitMinutes = Double(records.compactMap(\.timing).reduce(0) { $0 + $1.totalMs }) / 60_000
+        let typingMinutes = Double(totalWords) / typingWPM
+        minutesSaved = max(0, Int((typingMinutes - audioMinutes - waitMinutes).rounded()))
+    }
+}

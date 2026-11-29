@@ -72,10 +72,13 @@ public struct VocabularyEntry: Codable, Hashable, Sendable, Identifiable {
 
 public struct CleanupSettings: Codable, Equatable, Sendable {
     public var enabled = false
-    public var model = "qwen2.5:3b"
+    public var model = CleanupSettings.recommendedModel
     public var endpoint = "http://127.0.0.1:11434"
     /// Hard cap; after this the raw transcript is pasted instead.
     public var timeoutSeconds: Double = 3
+
+    /// Handles self-corrections and formatting; qwen2.5:3b is faster but only removes fillers reliably.
+    public static let recommendedModel = "qwen2.5:7b"
 
     public init() {}
 
@@ -116,12 +119,25 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var keepDictationLog = true
     /// Save the audio of dictations still in recent history (last 20) so they can be replayed and debugged.
     public var keepRecordings = true
+    /// Collapse stutters like "the the" without needing the AI.
+    public var removeRepeatedWords = true
+    /// Writing style per app category, plus per-app category overrides.
+    public var styles = StyleSettings()
+    public var snippets: [Snippet] = []
+    /// Watch the text field after pasting and suggest vocabulary from the corrections you make.
+    public var learnFromCorrections = true
+    public var vocabularySuggestions: [VocabularySuggestion] = []
+    /// Suggestion ids the user dismissed, so they aren't offered again.
+    public var dismissedSuggestions: [String] = []
+    /// Apple's voice processing on the microphone: noise suppression and automatic gain.
+    public var noiseSuppression = false
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case hotkey, modelVariant, languageMode, appendTrailingSpace, soundEffects, inputDeviceUID
         case vocabulary, biasWhisperWithVocabulary, cleanup, hasCompletedOnboarding, keepDictationLog, keepRecordings
+        case removeRepeatedWords, styles, snippets, learnFromCorrections, vocabularySuggestions, dismissedSuggestions, noiseSuppression
     }
 
     /// Tolerant decoding: missing or invalid values fall back to defaults instead of wiping all settings.
@@ -140,6 +156,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         hasCompletedOnboarding = c.value(.hasCompletedOnboarding, default: d.hasCompletedOnboarding)
         keepDictationLog = c.value(.keepDictationLog, default: d.keepDictationLog)
         keepRecordings = c.value(.keepRecordings, default: d.keepRecordings)
+        removeRepeatedWords = c.value(.removeRepeatedWords, default: d.removeRepeatedWords)
+        styles = c.value(.styles, default: d.styles)
+        snippets = c.value(.snippets, default: d.snippets)
+        learnFromCorrections = c.value(.learnFromCorrections, default: d.learnFromCorrections)
+        vocabularySuggestions = c.value(.vocabularySuggestions, default: d.vocabularySuggestions)
+        dismissedSuggestions = c.value(.dismissedSuggestions, default: d.dismissedSuggestions)
+        noiseSuppression = c.value(.noiseSuppression, default: d.noiseSuppression)
     }
 }
 

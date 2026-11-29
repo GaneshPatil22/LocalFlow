@@ -12,6 +12,10 @@ struct SettingsView: View {
                 .tabItem { Label("Model", systemImage: "cpu") }
             VocabularySettings(model: model)
                 .tabItem { Label("Vocabulary", systemImage: "character.book.closed") }
+            SnippetSettings(model: model)
+                .tabItem { Label("Snippets", systemImage: "text.badge.plus") }
+            StyleSettingsView(model: model)
+                .tabItem { Label("Styles", systemImage: "textformat") }
             CleanupSettingsView(model: model)
                 .tabItem { Label("AI Cleanup", systemImage: "sparkles") }
             HistorySettings(model: model)
@@ -53,6 +57,9 @@ private struct GeneralSettings: View {
                     Text("System Default").tag(String?.none)
                     ForEach(devices) { Text($0.name).tag(Optional($0.uid)) }
                 }
+                Toggle("Reduce background noise", isOn: model.binding(\.noiseSuppression))
+                Text("Uses Apple's voice processing (the same as FaceTime) to suppress noise and even out your volume. Helps in noisy places or when you speak quietly.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Sound cues on start and stop", isOn: model.binding(\.soundEffects))
                 Toggle("Add a space after each insertion", isOn: model.binding(\.appendTrailingSpace))
             }
@@ -198,6 +205,25 @@ private struct VocabularySettings: View {
 
     var body: some View {
         Form {
+            if !model.settings.vocabularySuggestions.isEmpty {
+                Section {
+                    ForEach(model.settings.vocabularySuggestions) { suggestion in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(suggestion.term).bold()
+                                Text("You changed “\(suggestion.heardAs)” to this\(suggestion.count > 1 ? " \(suggestion.count) times" : "")")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button("Add") { model.accept(suggestion) }
+                            Button("Dismiss") { model.dismiss(suggestion) }
+                        }
+                    }
+                } header: {
+                    Text("Suggested from your corrections")
+                }
+            }
+
             Section {
                 ForEach(model.settings.vocabulary) { entry in
                     VocabularyRow(model: model, entry: entry)
@@ -215,6 +241,9 @@ private struct VocabularySettings: View {
             }
 
             Section("Options") {
+                Toggle("Learn from my corrections", isOn: model.binding(\.learnFromCorrections))
+                Text("After pasting, LocalFlow looks at the same text field once more, 20 seconds later. If you fixed the spelling of a name or term, it's suggested here. Only that field is read, only on this Mac, and only the suggested word is kept.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Also hint these terms to Whisper (glossary prompt)", isOn: model.binding(\.biasWhisperWithVocabulary))
                 Text("Helps Whisper spell unusual words. Turn it off if you see glossary words appearing that you didn't say.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -275,21 +304,42 @@ private struct VocabularyRow: View {
 
 private struct CleanupSettingsView: View {
     let model: AppModel
-    @State private var sample = "um so basically i think we should uh ship the swift ui build today you know"
+    @State private var sample = "um so basically can you tell the team the the launch is on friday no wait monday you know"
     @State private var result = ""
     @State private var note = ""
     @State private var isTesting = false
+    @State private var category: AppCategory = .other
 
     var body: some View {
         Form {
             Section {
+                Toggle("Remove repeated words (“the the” → “the”)", isOn: model.binding(\.removeRepeatedWords))
+                Text("Instant, no AI needed. Deliberate repeats like “had had” or “very very” are kept.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Always on")
+            }
+
+            Section {
                 Toggle("Clean up transcripts with a local LLM", isOn: model.binding(\.cleanup.enabled))
-                Text("Removes filler words and fixes punctuation and casing using Ollama on this Mac. If Ollama is off, slow or misbehaves, the raw transcript is pasted instead.")
+                Text("Removes filler words, applies your spoken corrections (“Friday, no wait, Monday” → “Monday”), fixes punctuation, and formats for the app you're in: emails get a greeting line and paragraphs, notes get bullet lists. Runs with Ollama on this Mac. If Ollama is off, slow or misbehaves, the uncleaned text is pasted instead.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Ollama") {
-                TextField("Model", text: model.binding(\.cleanup.model))
+                HStack {
+                    TextField("Model", text: model.binding(\.cleanup.model))
+                    if case let .connected(models) = model.ollamaStatus, !models.isEmpty {
+                        Menu("Installed") {
+                            ForEach(models, id: \.self) { name in
+                                Button(name) { model.update { $0.cleanup.model = name } }
+                            }
+                        }
+                        .fixedSize()
+                    }
+                }
+                Text("**\(CleanupSettings.recommendedModel)** is recommended: it handles corrections and formatting in about 0.2–1.5 s on Apple Silicon (about 5 GB of memory while loaded). qwen2.5:3b is faster and lighter but only removes fillers reliably. Install with: ollama pull \(CleanupSettings.recommendedModel)")
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 TextField("Endpoint", text: model.binding(\.cleanup.endpoint))
                 LabeledContent("Timeout") {
                     Stepper(value: model.binding(\.cleanup.timeoutSeconds), in: 1...10, step: 0.5) {
@@ -304,11 +354,14 @@ private struct CleanupSettingsView: View {
 
             Section("Try it") {
                 TextField("Sample", text: $sample, axis: .vertical).lineLimit(2...4)
+                Picker("Pretend it's going into", selection: $category) {
+                    ForEach(AppCategory.allCases) { Text($0.displayName).tag($0) }
+                }
                 HStack {
                     Button(isTesting ? "Cleaning…" : "Run Cleanup") {
                         isTesting = true
                         Task {
-                            let output = await model.previewRefinement(of: sample, useCleanup: true)
+                            let output = await model.previewRefinement(of: sample, useCleanup: true, category: category)
                             result = output.text
                             note = output.note
                             isTesting = false
@@ -318,7 +371,7 @@ private struct CleanupSettingsView: View {
                     Text(note).font(.caption).foregroundStyle(.secondary)
                 }
                 if !result.isEmpty {
-                    Text(result).textSelection(.enabled)
+                    Text(result).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -413,6 +466,17 @@ private struct LatencySummary: View {
             } else {
                 Text("Latency stats appear after your first dictation.").font(.caption).foregroundStyle(.secondary)
             }
+            if let usage = model.usageStats {
+                HStack(spacing: 14) {
+                    metric("Today", "\(usage.wordsToday) words")
+                    metric("7 days", "\(usage.wordsThisWeek) words")
+                    metric("All time", "\(usage.totalWords) words")
+                    Divider().frame(height: 26)
+                    metric("You speak", "\(usage.speakingWPM) wpm")
+                    metric("Time saved", usage.minutesSaved >= 120 ? "\(usage.minutesSaved / 60) h" : "\(usage.minutesSaved) min")
+                }
+                .help("Time saved compares typing the same words at \(Int(UsageStats.defaultTypingWPM)) wpm with the time you spent speaking and waiting.")
+            }
             HStack {
                 Button("Export Log…") { model.exportLog() }.disabled(model.log.isEmpty)
                 Button("Show in Finder") { model.revealLog() }.disabled(model.log.isEmpty)
@@ -435,6 +499,7 @@ private struct HistoryRow: View {
     let model: AppModel
     let record: TranscriptRecord
     @State private var showCompare = false
+    @State private var showAddWord = false
 
     private var changed: Bool { record.rawText != record.text }
 
@@ -467,6 +532,8 @@ private struct HistoryRow: View {
                 if changed || record.timing != nil {
                     Button(showCompare ? "Hide Details" : "Compare") { showCompare.toggle() }
                 }
+                Button("Add Word…") { showAddWord = true }
+                    .help("Teach LocalFlow the right spelling of a word in this dictation")
                 Button("Copy") { model.copy(record) }
                 Button(role: .destructive) { model.deleteHistoryRecord(record) } label: { Image(systemName: "trash") }
             }
@@ -475,6 +542,9 @@ private struct HistoryRow: View {
             .buttonStyle(.borderless)
         }
         .padding(.vertical, 4)
+        .sheet(isPresented: $showAddWord) {
+            AddWordSheet(model: model, record: record, isPresented: $showAddWord)
+        }
     }
 
     private func breakdown(_ timing: DictationTiming) -> String {

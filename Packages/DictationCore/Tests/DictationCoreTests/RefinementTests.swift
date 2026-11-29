@@ -62,7 +62,7 @@ struct CustomVocabularyTests {
 struct FakeCleaner: TranscriptCleaning {
     var result: Result<String, CleanupError>
 
-    func clean(_ text: String, glossary: [String]) async throws -> String {
+    func clean(_ text: String, glossary: [String], context: DictationContext) async throws -> String {
         try result.get()
     }
 }
@@ -295,7 +295,11 @@ struct AudioLevelMeterTests {
 /// Runs against a real local Ollama. Enable with: LOCALFLOW_OLLAMA_IT=1 make test
 @Suite("Ollama live", .enabled(if: ProcessInfo.processInfo.environment["LOCALFLOW_OLLAMA_IT"] == "1"))
 struct OllamaLiveTests {
-    let cleaner = OllamaCleaner(endpoint: URL(string: "http://127.0.0.1:11434")!, model: "qwen2.5:3b", timeout: .seconds(30))
+    let cleaner = OllamaCleaner(
+        endpoint: URL(string: "http://127.0.0.1:11434")!,
+        model: ProcessInfo.processInfo.environment["LOCALFLOW_OLLAMA_MODEL"] ?? CleanupSettings.recommendedModel,
+        timeout: .seconds(30)
+    )
 
     @Test func cleansFillersWithoutAnswering() async throws {
         await cleaner.warmUp()
@@ -306,5 +310,46 @@ struct OllamaLiveTests {
 
         let question = try await cleaner.clean("what is the capital of france", glossary: [])
         #expect(question.lowercased().contains("capital of france"))
+    }
+
+    @Test func appliesSpokenCorrections() async throws {
+        let cleaned = try await cleaner.clean("send it to john no sorry to sarah", glossary: [], context: DictationContext(category: .workChat))
+        print("LIVE correction:", cleaned)
+        #expect(cleaned.contains("Sarah"))
+        #expect(!cleaned.contains("John"))
+
+        let launch = try await cleaner.clean(
+            "can you tell the team that the the launch is gonna slip to like not friday the following monday",
+            glossary: [], context: DictationContext(category: .workChat)
+        )
+        print("LIVE launch:", launch)
+        #expect(launch.contains("Monday"))
+        #expect(!launch.contains("Friday"))
+    }
+
+    @Test func formatsEmailsAndLists() async throws {
+        let email = try await cleaner.clean(
+            "hi marcus the build is ready for review we fixed the login bug thanks ganesh",
+            glossary: [], context: DictationContext(category: .email)
+        )
+        print("LIVE email:", email.debugDescription)
+        #expect(email.hasPrefix("Hi Marcus,\n"))
+
+        let list = try await cleaner.clean(
+            "things to do today first fix the login bug second update the release notes and third send the build to QA",
+            glossary: [], context: DictationContext(category: .document)
+        )
+        print("LIVE list:", list.debugDescription)
+        #expect(list.contains("\n- "))
+        #expect(list.lowercased().contains("fix the login bug"))
+    }
+
+    @Test func keepsHinglishAndQuestions() async throws {
+        let hinglish = try await cleaner.clean("um kal meeting hai na uh mujhe batana", glossary: [], context: DictationContext(category: .personalChat))
+        print("LIVE hinglish:", hinglish)
+        #expect(hinglish.lowercased().contains("kal meeting hai"))
+        let question = try await cleaner.clean("what is the capital of france", glossary: [], context: DictationContext(category: .workChat))
+        #expect(question.lowercased().contains("capital of france"))
+        #expect(!question.contains("Paris"))
     }
 }

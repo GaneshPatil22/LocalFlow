@@ -84,7 +84,7 @@ struct SettingsTests {
         #expect(settings.hotkey == .rightOption)
         #expect(settings.languageMode == .hindi)
         #expect(settings.cleanup.enabled)
-        #expect(settings.cleanup.model == "qwen2.5:3b")
+        #expect(settings.cleanup.model == CleanupSettings.recommendedModel)
         #expect(settings.vocabulary == AppSettings.defaultVocabulary)
         #expect(!settings.hasCompletedOnboarding)
         #expect(settings.modelVariant == AppSettings.defaultModelVariant)

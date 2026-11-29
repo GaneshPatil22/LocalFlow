@@ -28,6 +28,8 @@ public final class DictationController {
     @ObservationIgnored public var onTranscriptAudio: ((UUID, [Float]) -> Void)?
     /// Returns a user-facing reason why recording can't start right now (e.g. model still loading), or nil.
     @ObservationIgnored public var readinessCheck: (() -> String?)?
+    /// Where the text is going, resolved when the key is released (the frontmost app then).
+    @ObservationIgnored public var contextProvider: (() -> DictationContext)?
 
     /// Below this RMS the clip is treated as silence and never sent to Whisper (avoids hallucinations).
     @ObservationIgnored public var minimumSpeechRMS: Float = 0.002
@@ -84,9 +86,10 @@ public final class DictationController {
         case .stopAndTranscribe:
             let releasedAt = now()
             let samples = recorder.stop()
+            let context = contextProvider?() ?? DictationContext()
             generation += 1
             let current = generation
-            processingTask = Task { await self.process(samples, releasedAt: releasedAt, generation: current) }
+            processingTask = Task { await self.process(samples, context: context, releasedAt: releasedAt, generation: current) }
 
         case .cancelProcessing:
             generation += 1
@@ -95,7 +98,7 @@ public final class DictationController {
         }
     }
 
-    private func process(_ samples: [Float], releasedAt: TimeInterval, generation current: Int) async {
+    private func process(_ samples: [Float], context: DictationContext, releasedAt: TimeInterval, generation current: Int) async {
         var isCurrent: Bool { current == generation && !Task.isCancelled }
         defer { if current == generation { machine.finishProcessing() } }
 
@@ -115,7 +118,7 @@ public final class DictationController {
         guard isCurrent else { return }
         let transcribedAt = now()
 
-        guard let refined = await refiner.refine(raw) else {
+        guard let refined = await refiner.refine(raw, context: context) else {
             if isCurrent { setPhase(.idle) }
             return
         }
@@ -132,7 +135,7 @@ public final class DictationController {
         let pastedAt = now()
 
         let cleanupMs = refined.cleanupSeconds.map { Self.ms($0) }
-        let record = TranscriptRecord(
+        var record = TranscriptRecord(
             text: refined.text.trimmingCharacters(in: .whitespaces),
             rawText: refined.raw.trimmingCharacters(in: .whitespacesAndNewlines),
             preCleanupText: refined.preCleanupText,
@@ -149,6 +152,9 @@ public final class DictationController {
                 totalMs: Self.ms(pastedAt - releasedAt)
             )
         )
+        record.targetApp = context.bundleID
+        record.appCategory = context.bundleID == nil ? nil : context.category.rawValue
+        record.style = refined.styleApplied ? context.style.rawValue : nil
         onTranscriptAudio?(record.id, samples)
         onTranscript?(record)
 

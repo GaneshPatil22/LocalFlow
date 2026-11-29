@@ -30,7 +30,18 @@ final class AudioRecorder: AudioRecording {
         }
     }
 
+    /// Apple's voice processing (noise suppression + automatic gain). Turning it on costs ~1.2 s, so it's
+    /// done once here (setting change, launch, device change), not on key press; later starts take ~80 ms.
+    var noiseSuppression = false {
+        didSet {
+            guard noiseSuppression != oldValue else { return }
+            rebuildEngine()
+        }
+    }
+
     private var engine = AVAudioEngine()
+    /// Voice processing is enabled on the current engine's input node.
+    private var voiceProcessingActive = false
     private let buffer = SampleBuffer()
     private var isRunning = false
     private var configurationObserver: (any NSObjectProtocol)?
@@ -66,10 +77,9 @@ final class AudioRecorder: AudioRecording {
 
     private func startEngine() throws {
         let input = engine.inputNode
-        if let uid = preferredDeviceUID, let deviceID = AudioDevices.deviceID(forUID: uid), let unit = input.audioUnit {
-            // If the chosen device is unplugged we silently fall back to the system default.
-            AudioDevices.setInputDevice(deviceID, on: unit)
-        }
+        if noiseSuppression, !voiceProcessingActive { prepareVoiceProcessing() }
+        let voiceProcessing = voiceProcessingActive
+        if !voiceProcessing { applyPreferredDevice() }
 
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
@@ -78,7 +88,13 @@ final class AudioRecorder: AudioRecording {
         guard let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: inputFormat, to: outputFormat)
         else { throw AudioRecorderError.converterUnavailable }
-        converter.downmix = true
+        if voiceProcessing, inputFormat.channelCount > 1 {
+            // Voice processing reports several channels; the processed voice is channel 0.
+            converter.downmix = false
+            converter.channelMap = [0]
+        } else {
+            converter.downmix = true
+        }
 
         let processor = TapProcessor(converter: converter, outputFormat: outputFormat, sink: buffer, meter: levelMeter)
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat, block: processor.makeTapBlock())
@@ -93,6 +109,27 @@ final class AudioRecorder: AudioRecording {
         isRunning = true
     }
 
+    private func applyPreferredDevice() {
+        if let uid = preferredDeviceUID, let deviceID = AudioDevices.deviceID(forUID: uid), let unit = engine.inputNode.audioUnit {
+            // If the chosen device is unplugged we silently fall back to the system default.
+            AudioDevices.setInputDevice(deviceID, on: unit)
+        }
+    }
+
+    private func prepareVoiceProcessing() {
+        let input = engine.inputNode
+        applyPreferredDevice()
+        do {
+            try input.setVoiceProcessingEnabled(true)
+            // Don't turn down music or calls while dictating.
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            voiceProcessingActive = true
+        } catch {
+            // Some devices don't support it; record unprocessed rather than fail.
+            voiceProcessingActive = false
+        }
+    }
+
     private func teardown() {
         guard isRunning else { return }
         engine.inputNode.removeTap(onBus: 0)
@@ -105,6 +142,8 @@ final class AudioRecorder: AudioRecording {
         let wasRunning = isRunning
         teardown()
         engine = AVAudioEngine()
+        voiceProcessingActive = false
+        if noiseSuppression { prepareVoiceProcessing() }
         if wasRunning {
             // Keep the samples captured so far and continue on the new device.
             try? startEngine()
