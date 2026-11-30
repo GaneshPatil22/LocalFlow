@@ -49,20 +49,43 @@ public struct OllamaCleaner: TranscriptCleaning {
     public var endpoint: URL
     public var model: String
     public var timeout: Duration
+    /// Ollama `keep_alive` sent with each request (how long the model stays in memory afterwards).
+    public var keepAlive: String
+    /// When set, requests first wait for a model load started at key press (not counted in `timeout`).
+    public var modelLoader: OllamaModelLoader?
     private let loader: any HTTPDataLoading
 
-    public init(endpoint: URL, model: String, timeout: Duration = .seconds(3), loader: any HTTPDataLoading = URLSessionLoader()) {
+    /// Upper bound for waiting on a cold model load before the request's own timeout starts.
+    static let maximumLoadWait: Duration = .seconds(30)
+
+    public init(
+        endpoint: URL,
+        model: String,
+        timeout: Duration = .seconds(3),
+        keepAlive: String = "5m",
+        modelLoader: OllamaModelLoader? = nil,
+        loader: any HTTPDataLoading = URLSessionLoader()
+    ) {
         self.endpoint = endpoint
         self.model = model
         self.timeout = timeout
+        self.keepAlive = keepAlive
+        self.modelLoader = modelLoader
         self.loader = loader
     }
 
-    public init(settings: CleanupSettings, loader: any HTTPDataLoading = URLSessionLoader()) throws {
+    public init(settings: CleanupSettings, modelLoader: OllamaModelLoader? = nil, loader: any HTTPDataLoading = URLSessionLoader()) throws {
         guard let url = URL(string: settings.endpoint), url.scheme?.hasPrefix("http") == true else {
             throw CleanupError.invalidEndpoint
         }
-        self.init(endpoint: url, model: settings.model, timeout: .milliseconds(Int(settings.timeoutSeconds * 1000)), loader: loader)
+        self.init(
+            endpoint: url,
+            model: settings.model,
+            timeout: .milliseconds(Int(settings.timeoutSeconds * 1000)),
+            keepAlive: settings.keepAlive,
+            modelLoader: modelLoader,
+            loader: loader
+        )
     }
 
     /// Tuned against qwen2.5:7b (self-corrections and formatting need ≥7B; 3B only handles fillers).
@@ -155,11 +178,13 @@ public struct OllamaCleaner: TranscriptCleaning {
 
     /// One non-streaming `/api/chat` call with a hard timeout.
     func chat(_ messages: [ChatMessage], maxTokens: Int, timeout: Duration) async throws -> String {
+        // A cold model takes ~5 s to load; that wait is started at key press and isn't part of the timeout.
+        if let modelLoader { await modelLoader.waitForLoad(upTo: Self.maximumLoadWait) }
         let body = ChatRequest(
             model: model,
             messages: messages,
             stream: false,
-            keepAlive: "30m",
+            keepAlive: keepAlive,
             options: .init(temperature: 0, numPredict: maxTokens)
         )
         var request = URLRequest(url: endpoint.appending(path: "api/chat"))
@@ -204,15 +229,6 @@ public struct OllamaCleaner: TranscriptCleaning {
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw CleanupError.badStatus(http.statusCode)
         }
-    }
-
-    /// Loads the model into memory so the first dictation doesn't pay the cold-start cost.
-    public func warmUp() async {
-        var request = URLRequest(url: endpoint.appending(path: "api/generate"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(["model": model, "keep_alive": "30m"])
-        _ = try? await loader.data(for: request)
     }
 
     // MARK: - Output hygiene

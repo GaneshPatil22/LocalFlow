@@ -170,7 +170,7 @@ struct OllamaCleanerTests {
         let json = try #require(try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any])
         #expect(json["model"] as? String == "qwen2.5:3b")
         #expect(json["stream"] as? Bool == false)
-        #expect(json["keep_alive"] as? String == "30m")
+        #expect(json["keep_alive"] as? String == "5m")
         let messages = try #require(json["messages"] as? [[String: String]])
         #expect(messages.first?["content"]?.contains("SwiftUI") == true)
         #expect(messages.last?["content"] == "<transcript>um I think we should uh ship it today</transcript>")
@@ -302,7 +302,6 @@ struct OllamaLiveTests {
     )
 
     @Test func cleansFillersWithoutAnswering() async throws {
-        await cleaner.warmUp()
         let cleaned = try await cleaner.clean("um so i think we should uh ship the swift ui build today", glossary: ["SwiftUI"])
         #expect(cleaned.contains("SwiftUI"))
         #expect(cleaned.contains("think"))

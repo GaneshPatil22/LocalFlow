@@ -129,7 +129,11 @@ When the hotkey is released, `DictationController.contextProvider` captures the 
 ### LLM cleanup that can't hurt you
 Small local models are fast (`qwen2.5:3b` takes about 150–300 ms warm) but eager to *answer*. Defences:
 - The prompt frames the model as a transcript cleaner, wraps input in `<transcript>` tags, and includes few-shot examples (including a question and a Hinglish line) that show the expected behaviour.
-- `temperature: 0`, `num_predict` bounded by the input length, and `keep_alive: 30m`.
+- `temperature: 0`, `num_predict` bounded by the input length, and `keep_alive` from settings (5 min by default). `OllamaModelLoader` handles the model's memory:
+  - It preloads the model when the hotkey goes down (a cold 7B load takes about 5 s, which overlaps with speech).
+  - `OllamaCleaner.chat` waits for that load (up to 30 s) before its own timeout starts.
+  - LocalFlow unloads the model with `keep_alive: 0` on sleep and quit.
+  - There's no warm-up at launch, so nothing is loaded until you first dictate.
 - A **hard timeout** via a task-group race.
 - A **plausibility guard**: output whose length is under 0.4× or over 1.6× the input is rejected (catches "Paris" for "what is the capital of France").
 - Sanitizing strips `<think>` blocks, echoed tags, quotes and "Here is the cleaned text:" preambles.

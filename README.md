@@ -196,7 +196,11 @@ ollama pull qwen2.5:7b       # recommended (~4.7 GB): corrections + formatting
 
 Then turn on **Settings › AI Cleanup** (or the menu toggle) and click **Check Connection**.
 
-- **Latency (M2 Max, model warm):** `qwen2.5:7b` takes about 0.2–0.5 s for a sentence and 1–2 s for a long paragraph; `qwen2.5:3b` is roughly twice as fast. LocalFlow warms the model up when you enable cleanup and asks Ollama to keep it loaded for 30 minutes (about 5 GB of memory for 7B, 2 GB for 3B).
+- **Latency (M2 Max, model warm):** `qwen2.5:7b` takes about 0.2–0.5 s for a sentence and 1–2 s for a long paragraph; `qwen2.5:3b` is roughly twice as fast. - **Memory:** the model uses about 5 GB for 7B and 2 GB for 3B, but only while you're using it.
+  - It starts loading when you press the hotkey, so the roughly 5 s cold load happens while you speak. Cleanup waits for that load instead of timing out.
+  - It's freed after **5 minutes** without use. You can change this in Settings › AI Cleanup › Keep model in memory, from "Unload right after each use" up to 30 minutes.
+  - It's also freed immediately when your Mac sleeps or LocalFlow quits.
+  - The Ollama app itself keeps running and uses about 30 MB while idle.
 - **What it changes:** it removes fillers (um, uh, "you know"…) and stutters, applies spoken self-corrections ("send it to John, no sorry, to Sarah" → "Send it to Sarah."), fixes punctuation, casing and sentence breaks, and keeps your vocabulary spelled right.
 - **Formatting by app:** in email apps, a greeting goes on its own line, the body is split into paragraphs, and the sign-off gets its own line. In notes and documents, spoken lists ("first…, second…") become bullet lists. Chat stays compact. Code editors and terminals get no extra formatting.
 - **What it won't do:** rephrase, summarize, translate, or *answer* what you dictated. Dictating "what is the capital of France" pastes the question, not "Paris". The prompt is tuned against `qwen2.5:7b` with examples, and a guard rejects output that changes the length too much.

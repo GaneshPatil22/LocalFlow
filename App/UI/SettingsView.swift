@@ -394,13 +394,20 @@ private struct CleanupSettingsView: View {
                 Text("**\(CleanupSettings.recommendedModel)** is recommended: it handles corrections and formatting in about 0.2–1.5 s on Apple Silicon (about 5 GB of memory while loaded). qwen2.5:3b is faster and lighter but only removes fillers reliably. Install with: ollama pull \(CleanupSettings.recommendedModel)")
                     .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 TextField("Endpoint", text: model.binding(\.cleanup.endpoint))
+                Picker("Keep model in memory", selection: model.binding(\.cleanup.keepLoadedMinutes)) {
+                    ForEach(CleanupSettings.keepLoadedChoices, id: \.self) { minutes in
+                        Text(Self.keepLoadedLabel(minutes)).tag(minutes)
+                    }
+                }
+                Text("The model (about 5 GB of memory for 7B) loads while you speak and is freed after this long without use, and right away when your Mac sleeps or LocalFlow quits. Longer avoids reload waits between dictations; shorter frees memory sooner.")
+                    .font(.caption).foregroundStyle(.secondary)
                 LabeledContent("Timeout") {
                     Stepper(value: model.binding(\.cleanup.timeoutSeconds), in: 1...10, step: 0.5) {
                         Text(String(format: "%.1f s", model.settings.cleanup.timeoutSeconds))
                     }
                 }
                 HStack {
-                    Button("Check Connection") { Task { await model.refreshOllamaStatus(warmUp: true) } }
+                    Button("Check Connection") { Task { await model.refreshOllamaStatus() } }
                     statusView
                 }
             }
@@ -430,6 +437,15 @@ private struct CleanupSettingsView: View {
         }
         .formStyle(.grouped)
         .task { await model.refreshOllamaStatus() }
+    }
+
+    private static func keepLoadedLabel(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: "Unload right after each use"
+        case 1: "1 minute"
+        case 5: "5 minutes (recommended)"
+        default: "\(minutes) minutes"
+        }
     }
 
     private var needsSetup: Bool {

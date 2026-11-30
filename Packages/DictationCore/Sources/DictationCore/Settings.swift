@@ -89,13 +89,20 @@ public struct CleanupSettings: Codable, Equatable, Sendable {
     public var endpoint = "http://127.0.0.1:11434"
     /// Hard cap; after this the raw transcript is pasted instead.
     public var timeoutSeconds: Double = 3
+    /// How long Ollama keeps the model in memory after the last request. 0 = unload right after each use.
+    public var keepLoadedMinutes = 5
+
+    public static let keepLoadedChoices = [0, 1, 5, 15, 30]
+
+    /// Ollama `keep_alive` value.
+    public var keepAlive: String { "\(max(0, keepLoadedMinutes))m" }
 
     /// Handles self-corrections and formatting; qwen2.5:3b is faster but only removes fillers reliably.
     public static let recommendedModel = "qwen2.5:7b"
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case enabled, model, endpoint, timeoutSeconds }
+    private enum CodingKeys: String, CodingKey { case enabled, model, endpoint, timeoutSeconds, keepLoadedMinutes }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -104,6 +111,7 @@ public struct CleanupSettings: Codable, Equatable, Sendable {
         model = c.value(.model, default: d.model)
         endpoint = c.value(.endpoint, default: d.endpoint)
         timeoutSeconds = c.value(.timeoutSeconds, default: d.timeoutSeconds)
+        keepLoadedMinutes = c.value(.keepLoadedMinutes, default: d.keepLoadedMinutes)
     }
 }
 

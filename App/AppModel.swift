@@ -30,6 +30,8 @@ final class AppModel {
     let modelManager: ModelManager
     let dictation: DictationController
 
+    /// Loads the AI model at key press and unloads it on quit/sleep (see `OllamaModelLoader`).
+    @ObservationIgnored private var ollamaLoader: OllamaModelLoader?
     @ObservationIgnored private let store = SettingsStore()
     @ObservationIgnored private let historyStore = HistoryStore(
         fileURL: URL.applicationSupportDirectory.appending(path: "LocalFlow/history.json")
@@ -87,6 +89,9 @@ final class AppModel {
 
     private func transcribeFileAndExit(_ path: String) {
         Task {
+            // Like a key press: start loading the AI model while Whisper works.
+            ollamaLoader = try? OllamaModelLoader(settings: settings.cleanup)
+            if settings.cleanup.enabled || settings.translateTo != nil, let loader = ollamaLoader { await loader.preload() }
             dictation.refiner = makeRefiner()
             let vocabulary = CustomVocabulary(entries: settings.vocabulary)
             let prompt = settings.biasWhisperWithVocabulary ? vocabulary.whisperPrompt() : nil
@@ -192,7 +197,14 @@ final class AppModel {
     private func apply(previous: AppSettings?) {
         hotkeyMonitor.trigger = settings.hotkey
         hotkeyMonitor.editTrigger = settings.effectiveEditHotkey
-        dictation.editor = try? OllamaCleaner(settings: settings.cleanup)
+        if previous?.cleanup != settings.cleanup || ollamaLoader == nil {
+            // A different model or endpoint: free the old one now instead of after its keep-alive.
+            if let old = ollamaLoader, previous.map(Self.usesOllama) == true { Task { await old.unload() } }
+            ollamaLoader = try? OllamaModelLoader(settings: settings.cleanup)
+        } else if previous.map(Self.usesOllama) == true, !Self.usesOllama(settings), let loader = ollamaLoader {
+            Task { await loader.unload() } // AI features turned off
+        }
+        dictation.editor = makeOllama()
         recorder.preferredDeviceUID = settings.inputDeviceUID
         recorder.noiseSuppression = settings.noiseSuppression
         if !settings.learnFromCorrections { correctionWatcher.cancel() }
@@ -215,8 +227,42 @@ final class AppModel {
         let usesOllama = settings.cleanup.enabled || settings.translateTo != nil
         let usedOllama = previous.map { $0.cleanup.enabled || $0.translateTo != nil } ?? false
         if usesOllama, previous?.cleanup != settings.cleanup || !usedOllama {
-            Task { await refreshOllamaStatus(warmUp: true) }
+            // Status only: the model itself is loaded when the hotkey is pressed, not here.
+            Task { await refreshOllamaStatus() }
         }
+    }
+
+    /// Whether any feature talks to Ollama (cleanup, translation or voice editing).
+    private static func usesOllama(_ settings: AppSettings) -> Bool {
+        settings.cleanup.enabled || settings.translateTo != nil || settings.voiceEditingEnabled
+    }
+
+    private func makeOllama() -> OllamaCleaner? {
+        try? OllamaCleaner(settings: settings.cleanup, modelLoader: ollamaLoader)
+    }
+
+    /// Starts loading the model while the user speaks, if this dictation will use it.
+    private func preloadOllamaIfNeeded(for mode: DictationMode) {
+        let needed = switch mode {
+        case .dictate: settings.cleanup.enabled || settings.translateTo != nil
+        case .edit: true
+        }
+        guard needed, let loader = ollamaLoader else { return }
+        Task { await loader.preload() }
+    }
+
+    /// Frees the model's memory (sleep). Ollama itself keeps running; it uses ~30 MB idle.
+    func unloadOllamaModel() {
+        guard Self.usesOllama(settings), let loader = ollamaLoader else { return }
+        Task { await loader.unload() }
+    }
+
+    /// On quit: async work won't finish, so send the unload synchronously, waiting at most 0.5 s.
+    func unloadOllamaModelBeforeQuit() {
+        guard Self.usesOllama(settings), let request = ollamaLoader?.unloadRequest else { return }
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { _, _, _ in done.signal() }.resume()
+        _ = done.wait(timeout: .now() + 0.5)
     }
 
     private func makeRefiner() -> TranscriptRefiner {
@@ -232,8 +278,8 @@ final class AppModel {
                 snippets: settings.snippets,
                 translateTo: settings.translateTo
             ),
-            cleaner: cleanup.enabled ? try? OllamaCleaner(settings: cleanup) : nil,
-            translator: settings.translateTo == nil ? nil : try? OllamaCleaner(settings: cleanup)
+            cleaner: cleanup.enabled ? makeOllama() : nil,
+            translator: settings.translateTo == nil ? nil : makeOllama()
         )
     }
 
@@ -245,15 +291,12 @@ final class AppModel {
 
     // MARK: - Ollama
 
-    func refreshOllamaStatus(warmUp: Bool = false) async {
+    func refreshOllamaStatus() async {
         ollamaStatus = .checking
         do {
             let cleaner = try OllamaCleaner(settings: settings.cleanup)
             let models = try await cleaner.installedModels()
             ollamaStatus = .connected(models: models)
-            if warmUp, models.contains(settings.cleanup.model) {
-                await cleaner.warmUp()
-            }
         } catch {
             ollamaStatus = .unavailable(
                 "Ollama isn't running at \(settings.cleanup.endpoint). Click Set Up Automatically to install or start it."
@@ -274,7 +317,7 @@ final class AppModel {
                 $0.cleanup.model = model
                 $0.cleanup.enabled = true
             }
-            Task { await self.refreshOllamaStatus(warmUp: true) }
+            Task { await self.refreshOllamaStatus() }
         }
     }
 
@@ -283,7 +326,8 @@ final class AppModel {
         var refiner = makeRefiner()
         refiner.options.cleanupEnabled = useCleanup
         refiner.options.appendTrailingSpace = false
-        if useCleanup, refiner.cleaner == nil { refiner.cleaner = try? OllamaCleaner(settings: settings.cleanup) }
+        if useCleanup, refiner.cleaner == nil { refiner.cleaner = makeOllama() }
+        if useCleanup, let loader = ollamaLoader { await loader.preload() }
 
         let start = ContinuousClock.now
         let context = DictationContext(category: category, style: settings.styles.style(for: category))
@@ -670,6 +714,7 @@ final class AppModel {
     private func phaseChanged(_ phase: DictationPhase) {
         indicator.update(phase, mode: dictation.activeMode)
         if phase == .recording {
+            preloadOllamaIfNeeded(for: dictation.activeMode)
             if settings.useScreenContext, dictation.activeMode == .dictate {
                 screenContext.capture(excluding: settings.vocabulary.map(\.term))
             } else {
