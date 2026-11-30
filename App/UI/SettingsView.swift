@@ -362,6 +362,23 @@ private struct CleanupSettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            if needsSetup {
+                Section {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: "wand.and.stars").font(.title2).foregroundStyle(.tint)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(setupTitle).font(.headline)
+                            Text("One click installs Ollama (if needed), starts it and downloads the AI model. No Terminal needed. Cleanup, voice editing and translation all use it.")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        Button("Set Up Automatically…") { model.showOllamaSetup() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            }
+
             Section("Ollama") {
                 HStack {
                     TextField("Model", text: model.binding(\.cleanup.model))
@@ -413,6 +430,23 @@ private struct CleanupSettingsView: View {
         }
         .formStyle(.grouped)
         .task { await model.refreshOllamaStatus() }
+    }
+
+    private var needsSetup: Bool {
+        guard OllamaSetup.isLocal(model.settings.cleanup.endpoint) else { return false }
+        switch model.ollamaStatus {
+        case .unavailable: return true
+        case let .connected(models): return !models.contains(model.settings.cleanup.model)
+        case .unknown, .checking: return false
+        }
+    }
+
+    private var setupTitle: String {
+        if case .connected = model.ollamaStatus {
+            "Download \(model.settings.cleanup.model) to finish setting up AI Cleanup"
+        } else {
+            "Set up AI Cleanup in one click"
+        }
     }
 
     @ViewBuilder private var statusView: some View {

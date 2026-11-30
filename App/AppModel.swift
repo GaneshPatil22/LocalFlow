@@ -26,6 +26,7 @@ final class AppModel {
 
     let permissions = PermissionsMonitor()
     let updates = UpdateController()
+    let ollamaInstaller = OllamaInstaller()
     let modelManager: ModelManager
     let dictation: DictationController
 
@@ -67,6 +68,22 @@ final class AppModel {
     }
 
     // MARK: - Lifecycle
+
+    private func setUpOllamaAndExit(model: String) {
+        ollamaInstaller.start(model: model, endpoint: settings.cleanup.endpoint) { model in
+            print("DONE \(model)")
+            exit(0)
+        }
+        Task {
+            var last = ""
+            while true {
+                let line = "\(ollamaInstaller.step)"
+                if line != last { print(line); fflush(stdout); last = line }
+                if case let .failed(message) = ollamaInstaller.step { print("FAILED \(message)"); exit(1) }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
 
     private func transcribeFileAndExit(_ path: String) {
         Task {
@@ -111,6 +128,13 @@ final class AppModel {
             transcribeFileAndExit(CommandLine.arguments[index + 1])
             return
         }
+        // Diagnostic: `LocalFlow --setup-ollama <model>` runs the one-click setup headlessly, printing each
+        // step, and quits. It doesn't change settings.
+        if let index = CommandLine.arguments.firstIndex(of: "--setup-ollama"),
+           CommandLine.arguments.indices.contains(index + 1) {
+            setUpOllamaAndExit(model: CommandLine.arguments[index + 1])
+            return
+        }
         dictation.onPhaseChange = { [weak self] phase in self?.phaseChanged(phase) }
         dictation.onTranscript = { [weak self] record in self?.record(record) }
         dictation.onTranscriptAudio = { [weak self] id, samples in self?.pendingAudio = (id, samples) }
@@ -141,6 +165,7 @@ final class AppModel {
         // and `--enable-launch-at-login` (same as the Settings toggle, scriptable).
         if CommandLine.arguments.contains("--show-settings") { showSettings() }
         if CommandLine.arguments.contains("--show-how-to") { showHowTo() }
+        if CommandLine.arguments.contains("--show-ollama-setup") { showOllamaSetup() }
         if CommandLine.arguments.contains("--enable-launch-at-login"), !LaunchAtLogin.isEnabled {
             setLaunchAtLogin(true)
         }
@@ -231,8 +256,25 @@ final class AppModel {
             }
         } catch {
             ollamaStatus = .unavailable(
-                "Ollama isn't reachable at \(settings.cleanup.endpoint). Start it with `ollama serve` or open the Ollama app."
+                "Ollama isn't running at \(settings.cleanup.endpoint). Click Set Up Automatically to install or start it."
             )
+        }
+    }
+
+    /// Model for one-click setup, by this Mac's memory (7B needs about 5 GB while loaded).
+    var suggestedCleanupModel: String {
+        OllamaSetup.recommendedModel(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+    }
+
+    /// Installs and starts Ollama if needed, downloads `model`, then turns AI Cleanup on with it.
+    func setUpOllama(model: String) {
+        ollamaInstaller.start(model: model, endpoint: settings.cleanup.endpoint) { [weak self] model in
+            guard let self else { return }
+            update {
+                $0.cleanup.model = model
+                $0.cleanup.enabled = true
+            }
+            Task { await self.refreshOllamaStatus(warmUp: true) }
         }
     }
 
@@ -526,6 +568,16 @@ final class AppModel {
         windows.show(id: "howto", title: "How to Use LocalFlow", size: CGSize(width: 760, height: 680)) {
             HowToView(model: self)
         }
+    }
+
+    func showOllamaSetup() {
+        windows.show(id: "ollama-setup", title: "Set Up AI Cleanup", size: CGSize(width: 560, height: 470)) {
+            OllamaSetupView(model: self)
+        }
+    }
+
+    func closeOllamaSetup() {
+        windows.close(id: "ollama-setup")
     }
 
     func showOnboarding() {

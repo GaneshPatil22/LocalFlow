@@ -108,7 +108,7 @@ enum HowToGuide {
                     title: "Messages and emails that clean themselves up",
                     bestFor: "Emails, work chat and longer replies where you think out loud.",
                     steps: [
-                        "Turn on AI Cleanup (needs Ollama running; \(CleanupSettings.recommendedModel) recommended).",
+                        "First time: Settings › AI Cleanup › Set Up Automatically. It installs everything in one click.",
                         "Speak the way you think, corrections included: “no wait”, “actually”, “I mean”.",
                         "LocalFlow keeps the final version, fixes punctuation, and formats for the app you're in.",
                     ],

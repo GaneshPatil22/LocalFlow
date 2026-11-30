@@ -175,6 +175,18 @@ Use **Keep My Data** or **Remove Everything** to set all the checkboxes at once.
 
 ## AI cleanup with Ollama (optional)
 
+**Easiest:** Settings › AI Cleanup › **Set Up Automatically…** (also in the menu bar when Ollama isn't running). One click:
+1. Downloads and installs the Ollama app (about 230 MB) if it isn't installed.
+2. Starts it. Ollama then starts with your Mac.
+3. Downloads the model with a progress bar:
+   - `qwen2.5:7b` on Macs with 16 GB of memory or more.
+   - `qwen2.5:3b` on smaller Macs.
+4. Turns AI Cleanup on.
+
+Steps that are already done are skipped, and an interrupted model download resumes.
+
+To do it by hand instead:
+
 ```bash
 brew install ollama          # or download the app from ollama.com
 ollama serve                 # skip if the Ollama app is running
@@ -241,7 +253,7 @@ For module boundaries, the threading model and design decisions, see **[docs/ARC
 - **Learning from corrections** reads only the text field you just dictated into, once, 20 seconds after pasting, and keeps only the suggested word. Turn it off in Settings › Vocabulary.
 - **Network access:**
   1. A one-time model download from Hugging Face (`argmaxinc/whisperkit-coreml`) when you first use a model.
-  2. Your **local** Ollama at `127.0.0.1:11434`, only if AI cleanup is enabled.
+  2. Your **local** Ollama at `127.0.0.1:11434`, only if AI cleanup is enabled. If you click **Set Up Automatically**, the Ollama app is downloaded from ollama.com (GitHub) and the model from Ollama's registry, once.
   3. **Update checks** against this repo's GitHub Releases (`appcast.xml`), about once a day, **only if you allow it** when asked, or when you click *Check for Updates…*. Sparkle's anonymous system-profile reporting is not enabled, so nothing about you or your usage is sent.
 
   Nothing else: no analytics, no telemetry.
@@ -265,7 +277,7 @@ For module boundaries, the threading model and design decisions, see **[docs/ARC
 | **"Password field" error in a normal text field** | Click into the field again and retry. LocalFlow only refuses when the focused element reports itself as a secure text field. |
 | **Fn/🌐 opens the emoji picker** | System Settings › Keyboard › "Press 🌐 key to" › **Do Nothing**. |
 | **Model stuck on "loading"** | The first load compiles the model for your chip, which takes a few minutes. Later launches are quick. If it fails, use **Retry** in the menu or Settings › Model. |
-| **AI cleanup does nothing** | Settings › AI Cleanup › **Check Connection**. Start Ollama (`ollama serve`) and `ollama pull qwen2.5:7b`. |
+| **AI cleanup does nothing / voice edit says Ollama isn't running** | Settings › AI Cleanup › **Set Up Automatically…**. It installs or starts Ollama and downloads the model as needed. |
 | **Corrections or formatting aren't applied** | You're probably on `qwen2.5:3b`. Switch to `qwen2.5:7b` in Settings › AI Cleanup. |
 | **Wrong words for names and jargon** | Add them in **Settings › Vocabulary**, with aliases for the specific mis-hearings. |
 | **Pasted with wrong characters on a non-QWERTY layout** | ⌘V is sent as the ANSI "V" key code; layouts like Dvorak may need a code change (see `PasteInserter.swift`). |

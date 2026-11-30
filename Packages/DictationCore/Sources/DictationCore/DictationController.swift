@@ -26,7 +26,7 @@ public enum VoiceEditError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .noSelection: "Select the text you want to change first, then hold the edit key and say what to do."
-        case .unavailable: "Voice editing needs Ollama. Set it up in Settings › AI Cleanup."
+        case .unavailable: "Voice editing needs Ollama. Use Settings › AI Cleanup › Set Up Automatically."
         case .emptyInstruction: "Didn't catch an instruction. Try again, e.g. “make it shorter”."
         }
     }
@@ -244,7 +244,7 @@ public final class DictationController {
             editContext.screenTerms = refiner.options.vocabulary.terms
             edited = refiner.options.vocabulary.apply(to: try await editor.edit(selection, instruction: instruction, context: editContext))
         } catch {
-            if isCurrent { setPhase(.failed("Edit failed: " + error.localizedDescription)) }
+            if isCurrent { setPhase(.failed("Edit failed: " + OllamaErrorMessage.describe(error))) }
             return
         }
         guard isCurrent else { return }

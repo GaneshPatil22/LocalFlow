@@ -9,10 +9,10 @@ final class FakeSelectionReader: SelectionReading {
 }
 
 actor FakeEditor: TextEditing {
-    var result: Result<String, CleanupError> = .success("EDITED")
+    var result: Result<String, any Error> = .success("EDITED")
     private(set) var calls: [(text: String, instruction: String)] = []
 
-    func set(_ result: Result<String, CleanupError>) { self.result = result }
+    func set(_ result: Result<String, any Error>) { self.result = result }
 
     func edit(_ text: String, instruction: String, context: DictationContext) async throws -> String {
         calls.append((text, instruction))
@@ -70,6 +70,15 @@ struct VoiceEditControllerTests {
         #expect(records.first?.rawText == "Make it shorter.")
     }
 
+    @Test func editWithOllamaDownExplainsTheFix() async {
+        await transcriber.set(.success("Make it shorter."))
+        selection.selection = "Some long text"
+        await editor.set(.failure(URLError(.cannotConnectToHost)))
+        await holdAndRelease(.edit)
+        #expect(inserter.inserted.isEmpty)
+        #expect(controller.phase == .failed("Edit failed: " + OllamaErrorMessage.notRunning))
+    }
+
     @Test func editWithoutSelectionFailsAndPastesNothing() async {
         selection.selection = nil
         await holdAndRelease(.edit)
@@ -80,7 +89,7 @@ struct VoiceEditControllerTests {
 
     @Test func editFailureKeepsSelectionUntouched() async {
         selection.selection = "Hello"
-        await editor.set(.failure(.timedOut))
+        await editor.set(.failure(CleanupError.timedOut))
         await holdAndRelease(.edit)
         #expect(inserter.inserted.isEmpty)
         if case .failed = controller.phase {} else { Issue.record("expected failure") }
@@ -118,7 +127,7 @@ struct TranslationAndContextTests {
         await editor.set(.success("Let's call tomorrow."))
         let refiner = TranscriptRefiner(
             options: RefinementOptions(appendTrailingSpace: false, cleanupEnabled: true, translateTo: "English"),
-            cleaner: FakeCleaner(result: .failure(.timedOut)),
+            cleaner: FakeCleaner(result: .failure(CleanupError.timedOut)),
             translator: editor
         )
         let result = await refiner.refine("um kal call karte hain")
@@ -130,7 +139,7 @@ struct TranslationAndContextTests {
 
     @Test func translationFailureFallsBackToOriginal() async {
         let editor = FakeEditor()
-        await editor.set(.failure(.timedOut))
+        await editor.set(.failure(CleanupError.timedOut))
         let refiner = TranscriptRefiner(options: RefinementOptions(appendTrailingSpace: false, translateTo: "Hindi"), translator: editor)
         let result = await refiner.refine("hello there")
         #expect(result?.text == "hello there")

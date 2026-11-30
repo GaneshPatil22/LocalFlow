@@ -16,7 +16,8 @@ struct MenuView: View {
             Text("Last error: \(message)")
         }
         if model.settings.cleanup.enabled, case .unavailable = model.ollamaStatus {
-            Text("Cleanup: Ollama not reachable, so raw transcripts are used")
+            Text("Cleanup: Ollama isn't running, so raw transcripts are used")
+            Button("Set Up AI Cleanup…") { model.showOllamaSetup() }
         }
 
         if !model.missingPermissions.isEmpty {

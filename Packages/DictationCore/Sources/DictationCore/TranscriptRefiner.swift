@@ -103,7 +103,7 @@ public struct TranscriptRefiner: Sendable {
                 text = options.vocabulary.apply(to: translated)
                 cleanedByLLM = true
             } catch {
-                cleanupFailure = "Translation skipped: " + error.localizedDescription
+                cleanupFailure = "Translation skipped: " + OllamaErrorMessage.describe(error)
             }
         } else if options.cleanupEnabled, let cleaner {
             preCleanupText = text
@@ -115,7 +115,7 @@ public struct TranscriptRefiner: Sendable {
                 text = options.vocabulary.apply(to: cleaned)
                 cleanedByLLM = true
             } catch {
-                cleanupFailure = error.localizedDescription
+                cleanupFailure = OllamaErrorMessage.describe(error)
             }
         }
 
